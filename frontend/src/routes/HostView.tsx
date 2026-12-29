@@ -4,6 +4,7 @@ import { cancelRoom, createRoom } from "../api/client";
 import { connectToRoom } from "../ws/socket";
 import { useFishbowlStore } from "../state/store";
 import { FishHostDirector } from "../host/FishHostDirector";
+import { startGameShowMusic, stopGameShowMusic } from "../host/gameShowMusic";
 import { PROMPTS_PER_PLAYER, type PlayerProjection, type TeamId } from "../../../shared/contracts/wsMessages";
 import styles from "./HostView.module.css";
 
@@ -34,10 +35,17 @@ export function HostView(): JSX.Element {
   const socketRef = useRef<WebSocket | null>(null);
 
   useEffect(() => {
-    return () => socketRef.current?.close();
+    return () => {
+      socketRef.current?.close();
+      stopGameShowMusic();
+    };
   }, []);
 
   async function onStart(): Promise<void> {
+    // Started synchronously, inside this click handler's own call stack
+    // and before any `await` — browsers only allow audio to start from a
+    // real user gesture like this one.
+    startGameShowMusic();
     setError(null);
     setStarting(true);
     try {
@@ -66,6 +74,7 @@ export function HostView(): JSX.Element {
     }
     socketRef.current?.close();
     socketRef.current = null;
+    stopGameShowMusic();
     leaveRoom();
   }
 
@@ -97,6 +106,10 @@ export function HostView(): JSX.Element {
           {/* Pure side-effect: recites the welcome script through the 3
               fish, then idle sarcastic chatter — nothing to render here. */}
           <FishHostDirector />
+          {/* startGameShowMusic() plays for as long as this lobby screen
+              is up (there's no later "round started" phase yet to stop it
+              for — whoever builds that should call stopGameShowMusic()
+              at that transition too, alongside cancel/unmount below). */}
           <h1 className={styles.lobbyTitle}>fishbowl</h1>
           <p className={styles.joinCode}>
             Join code <strong data-testid="join-code">{joinCode}</strong>

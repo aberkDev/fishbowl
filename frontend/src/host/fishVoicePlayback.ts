@@ -1,3 +1,4 @@
+import { getSharedAudioContext } from "./audioContext";
 import { useFishVoiceStore } from "./fishVoiceStore";
 
 /**
@@ -14,24 +15,15 @@ import { useFishVoiceStore } from "./fishVoiceStore";
  * get spoken even before their clip exists.
  */
 
-let sharedAudioContext: AudioContext | null = null;
 let currentAudio: HTMLAudioElement | null = null;
 let settleCurrent: ((played: boolean) => void) | null = null;
-
-function getAudioContext(): AudioContext | null {
-  if (typeof window === "undefined") return null;
-  const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!Ctor) return null;
-  if (!sharedAudioContext) sharedAudioContext = new Ctor();
-  return sharedAudioContext;
-}
 
 export async function playRecordedLine(lineId: string): Promise<boolean> {
   if (typeof Audio === "undefined") return false;
 
   const audio = new Audio(`/audio/fish-script/${lineId}.wav`);
   currentAudio = audio;
-  const ctx = getAudioContext();
+  const ctx = getSharedAudioContext();
 
   let stopSampling = (): void => undefined;
   if (ctx) {

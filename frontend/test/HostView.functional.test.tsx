@@ -20,6 +20,12 @@ vi.mock("../src/host/FishHostDirector", () => ({
   FishHostDirector: () => null,
 }));
 
+const { startGameShowMusic, stopGameShowMusic } = vi.hoisted(() => ({
+  startGameShowMusic: vi.fn(),
+  stopGameShowMusic: vi.fn(),
+}));
+vi.mock("../src/host/gameShowMusic", () => ({ startGameShowMusic, stopGameShowMusic }));
+
 vi.mock("../src/api/client", () => ({
   createRoom: vi.fn(async () => ({ roomId: "room-1", joinCode: "ABCD" })),
   cancelRoom: vi.fn(async () => undefined),
@@ -35,6 +41,8 @@ vi.mock("../src/ws/socket", () => ({
 describe("HostView", () => {
   afterEach(() => {
     useFishbowlStore.setState({ roomId: null, joinCode: null, playerId: null, players: [] });
+    startGameShowMusic.mockClear();
+    stopGameShowMusic.mockClear();
   });
 
   it("shows a title screen with a Start button before a room exists", () => {
@@ -58,6 +66,7 @@ describe("HostView", () => {
 
     await waitFor(() => expect(screen.getByTestId("join-code")).toHaveTextContent("ABCD"));
     expect(screen.getByTestId("roster")).toBeInTheDocument();
+    expect(startGameShowMusic).toHaveBeenCalled();
   });
 
   it("cancels the game and returns to the title screen", async () => {
@@ -73,6 +82,7 @@ describe("HostView", () => {
 
     await waitFor(() => expect(cancelRoom).toHaveBeenCalledWith("room-1"));
     await waitFor(() => expect(screen.getByTestId("start-button")).toBeInTheDocument());
+    expect(stopGameShowMusic).toHaveBeenCalled();
   });
 
   it("includes a manual switch-to-player link", () => {
