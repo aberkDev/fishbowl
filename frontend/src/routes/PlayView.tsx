@@ -1,9 +1,9 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { resolveJoinCode } from "../api/client";
+import { resolveJoinCode, submitPrompt } from "../api/client";
 import { connectToRoom, send } from "../ws/socket";
 import { useFishbowlStore } from "../state/store";
-import type { TeamId } from "../../../shared/contracts/wsMessages";
+import { PROMPTS_PER_PLAYER, type TeamId } from "../../../shared/contracts/wsMessages";
 import styles from "./PlayView.module.css";
 
 /**
@@ -17,6 +17,9 @@ export function PlayView(): JSX.Element {
   const [nameInput, setNameInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [joining, setJoining] = useState(false);
+  const [promptInput, setPromptInput] = useState("");
+  const [promptError, setPromptError] = useState<string | null>(null);
+  const [submittingPrompt, setSubmittingPrompt] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);
 
   async function onJoin(event: React.FormEvent): Promise<void> {
@@ -57,6 +60,34 @@ export function PlayView(): JSX.Element {
   function onPickTeam(teamId: TeamId): void {
     if (!socketRef.current || !roomId || !playerId) return;
     send(socketRef.current, { type: "join-team", roomId, playerId, teamId });
+  }
+
+  async function onSubmitPrompt(event: React.FormEvent): Promise<void> {
+    event.preventDefault();
+    setPromptError(null);
+    const text = promptInput.trim();
+    if (!text || !roomId || !playerId) return;
+
+    setSubmittingPrompt(true);
+    try {
+      const result = await submitPrompt(roomId, playerId, text);
+      if (!result.ok) {
+        setPromptError(
+          result.reason === "limit-reached"
+            ? `You've already submitted ${PROMPTS_PER_PLAYER} prompts.`
+            : "Could not submit that prompt — try again.",
+        );
+        return;
+      }
+      setPromptInput("");
+      // The host/every other phone finds out via the room-state broadcast
+      // the backend sends after a successful submission; our own count
+      // updates the same way, over the socket we already have open.
+    } catch (err) {
+      setPromptError(`Could not submit: ${String(err)}`);
+    } finally {
+      setSubmittingPrompt(false);
+    }
   }
 
   if (!roomId || !playerId) {
@@ -125,12 +156,39 @@ export function PlayView(): JSX.Element {
           Team 2
         </button>
       </div>
+
+      <p className={styles.promptPrompt}>
+        Your prompts: {me?.promptCount ?? 0}/{PROMPTS_PER_PLAYER}
+      </p>
+      {(me?.promptCount ?? 0) < PROMPTS_PER_PLAYER ? (
+        <form onSubmit={onSubmitPrompt} className={styles.promptForm}>
+          <input
+            value={promptInput}
+            onChange={(e) => setPromptInput(e.target.value)}
+            placeholder="A person, place, or thing…"
+            maxLength={140}
+            data-testid="prompt-input"
+          />
+          <button type="submit" disabled={submittingPrompt} data-testid="submit-prompt-button">
+            {submittingPrompt ? "Submitting…" : "Add prompt"}
+          </button>
+        </form>
+      ) : (
+        <p data-testid="prompts-done">All set — you've submitted your {PROMPTS_PER_PLAYER} prompts!</p>
+      )}
+      {promptError && (
+        <p className={styles.error} data-testid="prompt-error">
+          {promptError}
+        </p>
+      )}
+
       <ul className={styles.roster} data-testid="player-roster">
         {players.map((p) => (
           <li key={p.playerId}>
             {p.displayName}
             {p.teamId ? ` — ${p.teamId === "team-1" ? "Team 1" : "Team 2"}` : ""}
             {p.playerId === playerId ? " (you)" : ""}
+            {` — ${p.promptCount}/${PROMPTS_PER_PLAYER} prompts`}
           </li>
         ))}
       </ul>

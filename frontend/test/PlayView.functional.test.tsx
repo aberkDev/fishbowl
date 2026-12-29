@@ -4,11 +4,13 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { PlayView } from "../src/routes/PlayView";
 import { useFishbowlStore } from "../src/state/store";
+import { submitPrompt } from "../src/api/client";
 
 vi.mock("../src/api/client", () => ({
   resolveJoinCode: vi.fn(async (code: string) =>
     code.toUpperCase() === "ABCD" ? { roomId: "room-1" } : null,
   ),
+  submitPrompt: vi.fn(async () => ({ ok: true, promptId: "prompt-1" })),
 }));
 
 vi.mock("../src/ws/socket", () => ({
@@ -69,6 +71,49 @@ describe("PlayView", () => {
 
     await waitFor(() => expect(screen.getByTestId("join-team-1")).toBeInTheDocument());
     expect(screen.getByTestId("join-team-2")).toBeInTheDocument();
+  });
+
+  it("lets a joined player submit a prompt and shows the roster's per-player counts", async () => {
+    useFishbowlStore.setState({
+      roomId: "room-1",
+      joinCode: "ABCD",
+      playerId: "player-1",
+      players: [
+        { playerId: "player-1", displayName: "Aunt Carol", teamId: null, promptCount: 0 },
+        { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-1", promptCount: 2 },
+      ],
+    });
+
+    render(
+      <MemoryRouter>
+        <PlayView />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId("prompt-input")).toBeInTheDocument();
+    await userEvent.type(screen.getByTestId("prompt-input"), "A rubber chicken");
+    await userEvent.click(screen.getByTestId("submit-prompt-button"));
+
+    await waitFor(() => expect(submitPrompt).toHaveBeenCalledWith("room-1", "player-1", "A rubber chicken"));
+    expect(screen.getByText(/2\/3 prompts/)).toBeInTheDocument();
+  });
+
+  it("shows a done message once a player has submitted all 3 prompts", () => {
+    useFishbowlStore.setState({
+      roomId: "room-1",
+      joinCode: "ABCD",
+      playerId: "player-1",
+      players: [{ playerId: "player-1", displayName: "Aunt Carol", teamId: null, promptCount: 3 }],
+    });
+
+    render(
+      <MemoryRouter>
+        <PlayView />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId("prompts-done")).toBeInTheDocument();
+    expect(screen.queryByTestId("prompt-input")).not.toBeInTheDocument();
   });
 
   it("includes a manual switch-to-host link", () => {

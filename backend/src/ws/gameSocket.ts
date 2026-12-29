@@ -92,7 +92,12 @@ function joinRoom(roomId: string, socket: Socket): void {
   sockets.add(socket);
 }
 
-async function broadcastRoomState(roomId: string): Promise<void> {
+/**
+ * Exported so REST routes that change room state (e.g. prompt submission)
+ * can push the update to every connected socket too, not just the
+ * join-room/join-team paths that originate on this channel.
+ */
+export async function broadcastRoomState(roomId: string): Promise<void> {
   const state = await getRoomState(roomId);
   if (!state) return;
 

@@ -37,3 +37,23 @@ export async function resolveJoinCode(joinCode: string): Promise<{ roomId: strin
   if (!response.ok) throw new Error(`GET /rooms/by-code failed: ${response.status}`);
   return response.json();
 }
+
+export type SubmitPromptResult =
+  | { ok: true; promptId: string }
+  | { ok: false; reason: "no-such-player" | "limit-reached" | "unknown" };
+
+/** Up to 3 prompts per player — the backend enforces the limit (409) regardless of what the UI allows. */
+export async function submitPrompt(roomId: string, playerId: string, text: string): Promise<SubmitPromptResult> {
+  const response = await fetch(`${API_BASE_URL}/rooms/${encodeURIComponent(roomId)}/prompts`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ playerId, text }),
+  });
+  if (response.status === 201) {
+    const { promptId } = await response.json();
+    return { ok: true, promptId };
+  }
+  if (response.status === 400) return { ok: false, reason: "no-such-player" };
+  if (response.status === 409) return { ok: false, reason: "limit-reached" };
+  return { ok: false, reason: "unknown" };
+}

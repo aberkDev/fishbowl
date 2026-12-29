@@ -20,7 +20,7 @@ whenever a message type changes.
 | Message | Fires when |
 |---|---|
 | `joined` | Sent once, only to the socket that just sent `join-room`, carrying the `playerId` the server assigned it. |
-| `room-state` | Sent to every client in the room right after any roster change (join/team pick), so every client (host + every phone) can resync the live player list. |
+| `room-state` | Sent to every client in the room right after any roster change (join, team pick, or a prompt submission — the latter arrives over REST, not this socket, but still triggers the same broadcast), so every client (host + every phone) can resync the live player list, including each player's `promptCount`. |
 | `turn-started` | Broadcast to all clients in the room when a turn begins. **NOT_IMPLEMENTED.** |
 | `prompt-resolved` | Broadcast when a prompt is marked correct or skipped, so score/remaining-pool updates everywhere at once. **NOT_IMPLEMENTED.** |
 | `turn-ended` | Broadcast when a turn ends (buzzer, or last prompt in the round resolved). **NOT_IMPLEMENTED.** |
@@ -32,3 +32,8 @@ whenever a message type changes.
 self-picked labels at this stage, not yet wired to actual gameplay). Everything marked
 NOT_IMPLEMENTED above fires that literal string as an `error` message — see
 `backend/src/ws/gameSocket.ts`.
+
+Prompt submission (`POST /rooms/:roomId/prompts`, up to `PROMPTS_PER_PLAYER` (3) per player, 409
+past the limit) is a REST endpoint, not a socket message — see `backend/src/routes/prompts.ts` —
+but a successful submission calls the same `broadcastRoomState` used by `join-room`/`join-team`,
+so every connected client's roster (and each player's `promptCount`) updates live without polling.

@@ -6,6 +6,7 @@ import type {
   RoomStateProjection,
   TeamId,
 } from "../../../shared/contracts/wsMessages.js";
+import { PROMPTS_PER_PLAYER } from "../../../shared/contracts/wsMessages.js";
 
 /**
  * Room/lobby persistence. `rooms` and `players` hold current state (what
@@ -75,13 +76,51 @@ export async function getRoomState(roomId: RoomId): Promise<RoomStateProjection 
   if (!room) return null;
 
   const players = await collections.players().find({ roomId }).sort({ joinedAt: 1 }).toArray();
+  const promptCounts = await countPromptsByPlayer(roomId);
+
   const projected: PlayerProjection[] = players.map((p) => ({
     playerId: p.playerId as string,
     displayName: p.displayName as string,
     teamId: (p.teamId as TeamId | null) ?? null,
+    promptCount: promptCounts.get(p.playerId as string) ?? 0,
   }));
 
   return { roomId, joinCode: room.joinCode as string, players: projected };
+}
+
+async function countPromptsByPlayer(roomId: RoomId): Promise<Map<string, number>> {
+  const rows = await collections
+    .prompts()
+    .aggregate<{ _id: string; count: number }>([
+      { $match: { roomId } },
+      { $group: { _id: "$playerId", count: { $sum: 1 } } },
+    ])
+    .toArray();
+  return new Map(rows.map((r) => [r._id, r.count]));
+}
+
+export type SubmitPromptResult =
+  | { ok: true; promptId: string }
+  | { ok: false; reason: "no-such-player" | "limit-reached" };
+
+/** Players submit exactly PROMPTS_PER_PLAYER (3) prompts each — further submissions are rejected, not silently accepted. */
+export async function submitPrompt(roomId: RoomId, playerId: string, text: string): Promise<SubmitPromptResult> {
+  const player = await collections.players().findOne({ playerId, roomId });
+  if (!player) return { ok: false, reason: "no-such-player" };
+
+  const existingCount = await collections.prompts().countDocuments({ roomId, playerId });
+  if (existingCount >= PROMPTS_PER_PLAYER) return { ok: false, reason: "limit-reached" };
+
+  const promptId = generateId();
+  await collections.prompts().insertOne({
+    promptId,
+    roomId,
+    playerId,
+    text,
+    createdAt: new Date(),
+  });
+  await appendEvent(roomId, "prompt-submitted", { promptId, playerId });
+  return { ok: true, promptId };
 }
 
 async function appendEvent(roomId: RoomId, type: string, payload: unknown): Promise<void> {

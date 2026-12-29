@@ -4,7 +4,7 @@ import { createRoom } from "../api/client";
 import { connectToRoom } from "../ws/socket";
 import { useFishbowlStore } from "../state/store";
 import { FishHostDirector } from "../host/FishHostDirector";
-import type { PlayerProjection, TeamId } from "../../../shared/contracts/wsMessages";
+import { PROMPTS_PER_PLAYER, type PlayerProjection, type TeamId } from "../../../shared/contracts/wsMessages";
 import styles from "./HostView.module.css";
 
 // Three.js + drei is ~1MB of the bundle — code-split it so /play never
@@ -108,7 +108,12 @@ function TeamColumn({ label, players }: { label: string; players: PlayerProjecti
       </h2>
       <ul>
         {players.map((p) => (
-          <li key={p.playerId}>{p.displayName}</li>
+          <li key={p.playerId}>
+            {p.displayName}{" "}
+            <span className={styles.promptCount}>
+              ({p.promptCount}/{PROMPTS_PER_PLAYER} prompts)
+            </span>
+          </li>
         ))}
       </ul>
     </div>

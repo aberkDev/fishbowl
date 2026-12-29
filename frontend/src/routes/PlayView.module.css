@@ -78,6 +78,41 @@
   color: white;
 }
 
+.promptPrompt {
+  margin-top: 1.5rem;
+  font-weight: 600;
+}
+
+.promptForm {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.promptForm input {
+  flex: 1;
+  font-size: 1rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid #bbb;
+}
+
+.promptForm button {
+  font-size: 1rem;
+  font-weight: 700;
+  padding: 0.6rem 1rem;
+  border-radius: 999px;
+  border: none;
+  cursor: pointer;
+  background: linear-gradient(180deg, #ffe9a8 0%, #ff8c1a 100%);
+  color: #1c3a52;
+}
+
+.promptForm button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .roster {
   list-style: none;
   padding: 0;

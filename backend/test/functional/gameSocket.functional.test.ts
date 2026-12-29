@@ -126,7 +126,7 @@ describe("WS /ws/rooms/:roomId", () => {
     expect(roomState).toEqual({
       type: "room-state",
       roomId,
-      state: { roomId, joinCode, players: [{ playerId, displayName: "Aunt Carol", teamId: null }] },
+      state: { roomId, joinCode, players: [{ playerId, displayName: "Aunt Carol", teamId: null, promptCount: 0 }] },
     });
 
     // A second socket (e.g. the host's TV screen) watching the same room
@@ -169,6 +169,7 @@ describe("WS /ws/rooms/:roomId", () => {
         playerId: joined.playerId,
         displayName: "Cousin Dana",
         teamId: "team-2",
+        promptCount: 0,
       });
     }
 

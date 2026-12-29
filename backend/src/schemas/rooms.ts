@@ -35,12 +35,27 @@ export const roomByCodeResponseSchema = {
   },
 } as const;
 
+export const roomIdParamsSchema = {
+  type: "object",
+  required: ["roomId"],
+  properties: {
+    roomId: { type: "string" },
+  },
+} as const;
+
 export const submitPromptBodySchema = {
   type: "object",
   required: ["playerId", "text"],
   properties: {
     playerId: { type: "string" },
     text: { type: "string", minLength: 1, maxLength: 140 },
+  },
+} as const;
+
+export const submitPromptResponseSchema = {
+  type: "object",
+  properties: {
+    promptId: { type: "string" },
   },
 } as const;
 

@@ -23,7 +23,11 @@ export interface PlayerProjection {
   playerId: PlayerId;
   displayName: string;
   teamId: TeamId | null;
+  /** How many of their 3 prompts this player has submitted so far. */
+  promptCount: number;
 }
+
+export const PROMPTS_PER_PLAYER = 3;
 
 /** The lobby roster: who's joined and which team (if any) they've picked. */
 export interface RoomStateProjection {
