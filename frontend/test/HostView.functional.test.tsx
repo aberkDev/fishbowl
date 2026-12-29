@@ -12,6 +12,14 @@ vi.mock("../src/three/FishbowlScene", () => ({
   FishbowlScene: () => <div data-testid="fishbowl-scene-stub" />,
 }));
 
+// Plays real <audio> clips (and falls back to window.speechSynthesis) —
+// neither is meaningfully implemented in jsdom, and this test file isn't
+// exercising the fish-voice behavior anyway; see FishHostDirector's own
+// tests (if/when added) for that.
+vi.mock("../src/host/FishHostDirector", () => ({
+  FishHostDirector: () => null,
+}));
+
 vi.mock("../src/api/client", () => ({
   createRoom: vi.fn(async () => ({ roomId: "room-1", joinCode: "ABCD" })),
   cancelRoom: vi.fn(async () => undefined),

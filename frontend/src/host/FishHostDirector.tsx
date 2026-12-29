@@ -30,7 +30,7 @@ export function FishHostDirector(): null {
       for (const line of INTRO_SCRIPT) {
         if (stopped) return;
         setSpeaking(line.fishIndex);
-        await speakLine(line.fishIndex, line.text);
+        await speakLine(line.fishIndex, line.id, line.text);
         setSpeaking(null);
         if (stopped) return;
         await wait(BEAT_BETWEEN_LINES_MS);
@@ -46,7 +46,7 @@ export function FishHostDirector(): null {
 
         const line = SARCASTIC_LINES[Math.floor(Math.random() * SARCASTIC_LINES.length)];
         setSpeaking(line.fishIndex);
-        await speakLine(line.fishIndex, line.text);
+        await speakLine(line.fishIndex, line.id, line.text);
         setSpeaking(null);
       }
     }

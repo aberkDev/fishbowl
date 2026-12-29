@@ -1,10 +1,12 @@
+import { playRecordedLine, stopRecordedPlayback } from "./fishVoicePlayback";
+
 /**
- * Text-to-speech via the browser's own Web Speech API — no third-party
- * service, no API key, nothing to stand up server-side. Each fish gets a
- * distinct-sounding voice: a different installed system voice when more
- * than one is available, and always a different pitch/rate combination
- * (the thing that actually tells them apart when the browser/OS only has
- * one voice installed, which is common in minimal environments).
+ * Each fish's line is voiced from a prerecorded clip (see
+ * fishVoicePlayback.ts/scripts/generate-fish-audio.mjs) for a real,
+ * distinct-sounding voice per fish instead of a robotic one. The browser's
+ * own Web Speech API is kept only as a fallback — no third-party service,
+ * no API key, nothing to stand up server-side — for any line whose clip
+ * doesn't exist yet (e.g. just added/edited and not yet regenerated).
  */
 
 const FISH_VOICE_PROFILES = [
@@ -38,8 +40,7 @@ function loadVoices(): Promise<SpeechSynthesisVoice[]> {
   return cachedVoicesPromise;
 }
 
-/** Resolves once the utterance finishes (or errors) — lets a caller await one line at a time. */
-export async function speakLine(fishIndex: number, text: string): Promise<void> {
+async function speakViaBrowserSynthesis(fishIndex: number, text: string): Promise<void> {
   const synth = window.speechSynthesis;
   if (!synth) return;
 
@@ -60,6 +61,15 @@ export async function speakLine(fishIndex: number, text: string): Promise<void> 
   });
 }
 
+/** Resolves once the line finishes (recorded clip, or the speech-synthesis fallback) — lets a caller await one line at a time. */
+export async function speakLine(fishIndex: number, lineId: string, text: string): Promise<void> {
+  const played = await playRecordedLine(lineId);
+  if (played) return;
+
+  await speakViaBrowserSynthesis(fishIndex, text);
+}
+
 export function cancelSpeech(): void {
+  stopRecordedPlayback();
   window.speechSynthesis?.cancel();
 }

@@ -44,6 +44,7 @@ export function SwimmingFish({
   const { scene: sourceScene, animations } = useGLTF(MODEL_URL);
   const { scene: rootScene, camera } = useThree();
   const isSpeaking = useFishVoiceStore((s) => s.speakingFishIndex === fishIndex);
+  const speakingAmplitude = useFishVoiceStore((s) => (s.speakingFishIndex === fishIndex ? s.speakingAmplitude : 0));
 
   // useGLTF caches and returns the *same* scene/skeleton instance on every
   // call for this URL — rendering it directly from more than one
@@ -234,9 +235,17 @@ export function SwimmingFish({
 
     const mouth = mouthRef.current;
     if (mouth) {
-      // A crude open/close oscillation while talking — see the comment
-      // where SyntheticMouth is created for why this isn't real lip sync.
-      const openAmount = isSpeaking ? 0.35 + Math.abs(Math.sin(clock.getElapsedTime() * 9)) * 0.65 : 0.08;
+      // Prefer the real amplitude sampled from the playing audio clip
+      // (fishVoicePlayback.ts) — actual lip movement driven by the actual
+      // words, not just a guess. speakingAmplitude stays 0 when the
+      // browser's speech-synthesis fallback is talking instead (no audio
+      // buffer to sample there), so fall back to the old generic
+      // open/close oscillation in that case rather than a static mouth.
+      const openAmount = isSpeaking
+        ? speakingAmplitude > 0.02
+          ? 0.1 + speakingAmplitude * 0.9
+          : 0.35 + Math.abs(Math.sin(clock.getElapsedTime() * 9)) * 0.65
+        : 0.08;
       mouth.scale.y = openAmount;
     }
   });
