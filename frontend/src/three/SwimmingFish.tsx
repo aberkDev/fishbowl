@@ -4,10 +4,15 @@ import { useAnimations, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { getFishSkinTexture } from "./fishTexture";
+import { useFishVoiceStore } from "../host/fishVoiceStore";
 
 const MODEL_URL = "/models/wubby.glb";
 const BOWL_RADIUS = 1.6;
 const TARGET_FISH_LENGTH = 1.1;
+
+// Where a speaking fish moves to and faces the camera from — roughly the
+// bowl's center, slightly up, so it reads as "stepping forward to talk."
+const STAGE_POSITION = new THREE.Vector3(0, 0.1, 0);
 
 export interface SwimmingFishProps {
   /** Tint applied to the body; the shared skin texture is grayscale shading only. */
@@ -17,6 +22,8 @@ export interface SwimmingFishProps {
   /** Multiplier on the orbit radius and on this fish's own size, for variety between instances sharing one bowl. */
   radiusScale?: number;
   sizeScale?: number;
+  /** This fish's index (0/1/2) in useFishVoiceStore — which of the 3 "hosts" it is. */
+  fishIndex?: 0 | 1 | 2;
 }
 
 /**
@@ -30,10 +37,13 @@ export function SwimmingFish({
   orbitPhase = 0,
   radiusScale = 1,
   sizeScale = 1,
+  fishIndex = 0,
 }: SwimmingFishProps): JSX.Element {
   const group = useRef<THREE.Group>(null);
+  const mouthRef = useRef<THREE.Mesh | null>(null);
   const { scene: sourceScene, animations } = useGLTF(MODEL_URL);
-  const { scene: rootScene } = useThree();
+  const { scene: rootScene, camera } = useThree();
+  const isSpeaking = useFishVoiceStore((s) => s.speakingFishIndex === fishIndex);
 
   // useGLTF caches and returns the *same* scene/skeleton instance on every
   // call for this URL — rendering it directly from more than one
@@ -117,6 +127,34 @@ export function SwimmingFish({
         material.map = skin;
         material.color.set(color);
         material.needsUpdate = true;
+
+        // The source model has no mouth at all — no mesh, no bone, no
+        // blend shape (confirmed against its node/mesh names). This adds
+        // a small flattened oval as a stand-in, purely in this mesh's own
+        // local space (its geometry bounding box, not world position —
+        // no orbit/rotation reasoning needed since it's parented directly
+        // to the body and the model is known to face local +Z). The
+        // useFrame loop below scales it on Y to fake an open/close
+        // "talking" motion; it's a crude proxy, not real lip sync.
+        if (!child.getObjectByName("SyntheticMouth")) {
+          child.geometry.computeBoundingBox();
+          const box = child.geometry.boundingBox;
+          if (box) {
+            const center = box.getCenter(new THREE.Vector3());
+            const mouthWidth = (box.max.x - box.min.x) * 0.18;
+            const mouth = new THREE.Mesh(
+              new THREE.SphereGeometry(mouthWidth, 12, 8),
+              new THREE.MeshBasicMaterial({ color: "#7a2630" }),
+            );
+            mouth.name = "SyntheticMouth";
+            mouth.scale.set(1, 0.35, 0.4);
+            mouth.position.set(center.x, box.min.y + (box.max.y - box.min.y) * 0.32, box.max.z * 0.92);
+            child.add(mouth);
+            mouthRef.current = mouth;
+          }
+        } else {
+          mouthRef.current = child.getObjectByName("SyntheticMouth") as THREE.Mesh;
+        }
       } else if (material?.name === "eyes.001" && !child.getObjectByName("SyntheticPupil")) {
         child.geometry.computeBoundingSphere();
         const sphere = child.geometry.boundingSphere;
@@ -176,12 +214,31 @@ export function SwimmingFish({
     const z = Math.sin(t) * radius * 0.8;
     const y = Math.sin(t * 1.7) * 0.15; // gentle rise/dive, not a flat orbit
 
-    // Face the direction of travel.
-    const nextT = t + 0.01;
-    const nextX = Math.cos(nextT) * radius;
-    const nextZ = Math.sin(nextT) * radius * 0.8;
-    node.position.set(x, y, z);
-    node.lookAt(nextX, y, nextZ);
+    if (isSpeaking) {
+      // Step forward to a shared "stage" spot and turn to address the
+      // camera directly, instead of continuing around the orbit path —
+      // lerped rather than snapped so starting/stopping a line doesn't
+      // visibly teleport the fish.
+      node.position.lerp(STAGE_POSITION, 0.08);
+      node.lookAt(camera.position);
+    } else {
+      // Lerp toward the orbit path's current point (rather than setting
+      // it outright) so resuming after a line was just delivered eases
+      // back in instead of snapping back onto the circle.
+      node.position.lerp(new THREE.Vector3(x, y, z), 0.08);
+      const nextT = t + 0.01;
+      const nextX = Math.cos(nextT) * radius;
+      const nextZ = Math.sin(nextT) * radius * 0.8;
+      node.lookAt(nextX, y, nextZ);
+    }
+
+    const mouth = mouthRef.current;
+    if (mouth) {
+      // A crude open/close oscillation while talking — see the comment
+      // where SyntheticMouth is created for why this isn't real lip sync.
+      const openAmount = isSpeaking ? 0.35 + Math.abs(Math.sin(clock.getElapsedTime() * 9)) * 0.65 : 0.08;
+      mouth.scale.y = openAmount;
+    }
   });
 
   return (
