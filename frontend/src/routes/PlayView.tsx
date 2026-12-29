@@ -1,15 +1,24 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { resolveJoinCode, submitPrompt } from "../api/client";
 import { connectToRoom, send } from "../ws/socket";
 import { useFishbowlStore } from "../state/store";
-import { PROMPTS_PER_PLAYER, type TeamId } from "../../../shared/contracts/wsMessages";
+import { clearPlayerSession, loadPlayerSession, savePlayerSession } from "../state/playerSession";
+import { PROMPTS_PER_PLAYER, type ServerToClientMessage, type TeamId } from "../../../shared/contracts/wsMessages";
 import styles from "./PlayView.module.css";
+
+const RESTORE_TIMEOUT_MS = 5000;
 
 /**
  * The player's phone view (`/play`). Players never sign in — they enter
  * the join code shown on the TV plus their own name, then self-organize
  * onto Team 1 or Team 2 once they're in the lobby.
+ *
+ * A refresh wipes the in-memory store, but not sessionStorage (see
+ * state/playerSession.ts) — on mount, if there's a saved session and
+ * nothing already in memory, this reconnects and restores it instead of
+ * showing the join form again, as long as the room still exists and that
+ * player is still in it.
  */
 export function PlayView(): JSX.Element {
   const { roomId, playerId, players, setRoom, setPlayerId, applyRoomState, leaveRoom } = useFishbowlStore();
@@ -17,10 +26,78 @@ export function PlayView(): JSX.Element {
   const [nameInput, setNameInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [joining, setJoining] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const [promptInput, setPromptInput] = useState("");
   const [promptError, setPromptError] = useState<string | null>(null);
   const [submittingPrompt, setSubmittingPrompt] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);
+  const restoreAttempted = useRef(false);
+
+  /** Shared by the normal join flow and session restore: reacts to the messages every socket can receive regardless of how it was opened. Returns true if it fully handled the message. */
+  function handleCommonMessage(message: ServerToClientMessage, socket: WebSocket): boolean {
+    if (message.type === "room-state") {
+      applyRoomState(message.state);
+      return true;
+    }
+    if (message.type === "room-cancelled") {
+      socket.close();
+      socketRef.current = null;
+      clearPlayerSession();
+      leaveRoom();
+      setError("The host cancelled this game.");
+      return true;
+    }
+    if (message.type === "error") {
+      setError(message.message);
+      return true;
+    }
+    return false;
+  }
+
+  useEffect(() => {
+    if (restoreAttempted.current) return;
+    restoreAttempted.current = true;
+    if (roomId || playerId) return; // already mid-join this tab's lifetime
+
+    const session = loadPlayerSession();
+    if (!session) return;
+
+    setRestoring(true);
+    setRoom(session.roomId, session.joinCode);
+
+    let settled = false;
+    const finishRestore = (ok: boolean): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      if (ok) setPlayerId(session.playerId);
+      else {
+        clearPlayerSession();
+        leaveRoom();
+      }
+      setRestoring(false);
+    };
+
+    const socket = connectToRoom(session.roomId, (message) => {
+      if (handleCommonMessage(message, socket)) {
+        if (!settled && message.type === "room-state") {
+          finishRestore(message.state.players.some((p) => p.playerId === session.playerId));
+        } else if (!settled) {
+          finishRestore(false);
+        }
+        return;
+      }
+      if (!settled) finishRestore(false);
+    });
+    socketRef.current = socket;
+
+    const timeout = setTimeout(() => finishRestore(false), RESTORE_TIMEOUT_MS);
+
+    return () => clearTimeout(timeout);
+    // Intentionally one-shot (guarded by restoreAttempted) — re-running on
+    // every roomId/playerId change would re-open a socket mid-session.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function onJoin(event: React.FormEvent): Promise<void> {
     event.preventDefault();
@@ -38,16 +115,20 @@ export function PlayView(): JSX.Element {
         return;
       }
 
-      setRoom(resolved.roomId, trimmedCode.toUpperCase());
+      const joinCode = trimmedCode.toUpperCase();
+      setRoom(resolved.roomId, joinCode);
       const socket = connectToRoom(resolved.roomId, (message) => {
-        if (message.type === "joined") setPlayerId(message.playerId);
-        else if (message.type === "room-state") applyRoomState(message.state);
-        else if (message.type === "room-cancelled") {
-          socket.close();
-          socketRef.current = null;
-          leaveRoom();
-          setError("The host cancelled this game.");
-        } else if (message.type === "error") setError(message.message);
+        if (message.type === "joined") {
+          setPlayerId(message.playerId);
+          savePlayerSession({
+            roomId: resolved.roomId,
+            joinCode,
+            playerId: message.playerId,
+            displayName: trimmedName,
+          });
+          return;
+        }
+        handleCommonMessage(message, socket);
       });
       socketRef.current = socket;
       socket.addEventListener(
@@ -93,6 +174,15 @@ export function PlayView(): JSX.Element {
     } finally {
       setSubmittingPrompt(false);
     }
+  }
+
+  if (restoring) {
+    return (
+      <main className={styles.container}>
+        <h1>fishbowl</h1>
+        <p data-testid="restoring-session">Reconnecting you to your game…</p>
+      </main>
+    );
   }
 
   if (!roomId || !playerId) {

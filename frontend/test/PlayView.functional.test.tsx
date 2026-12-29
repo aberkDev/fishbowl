@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { PlayView } from "../src/routes/PlayView";
 import { useFishbowlStore } from "../src/state/store";
 import { submitPrompt } from "../src/api/client";
+import { loadPlayerSession, savePlayerSession } from "../src/state/playerSession";
 
 vi.mock("../src/api/client", () => ({
   resolveJoinCode: vi.fn(async (code: string) =>
@@ -33,6 +34,7 @@ vi.mock("../src/ws/socket", () => ({
 describe("PlayView", () => {
   afterEach(() => {
     useFishbowlStore.setState({ roomId: null, joinCode: null, playerId: null, players: [] });
+    sessionStorage.clear();
   });
 
   it("shows a join form before joining a room", () => {
@@ -135,6 +137,86 @@ describe("PlayView", () => {
 
     await waitFor(() => expect(screen.getByTestId("join-code-input")).toBeInTheDocument());
     expect(screen.getByTestId("join-error")).toHaveTextContent(/cancelled/i);
+  });
+
+  it("saves a session once joined, so a refresh can restore it", async () => {
+    render(
+      <MemoryRouter>
+        <PlayView />
+      </MemoryRouter>,
+    );
+    await userEvent.type(screen.getByTestId("join-code-input"), "ABCD");
+    await userEvent.type(screen.getByTestId("display-name-input"), "Aunt Carol");
+    await userEvent.click(screen.getByTestId("join-button"));
+
+    lastOnMessage?.({ type: "joined", roomId: "room-1", playerId: "player-1" });
+
+    await waitFor(() =>
+      expect(loadPlayerSession()).toEqual({
+        roomId: "room-1",
+        joinCode: "ABCD",
+        playerId: "player-1",
+        displayName: "Aunt Carol",
+      }),
+    );
+  });
+
+  it("restores a saved session on mount, skipping the join form", async () => {
+    savePlayerSession({ roomId: "room-1", joinCode: "ABCD", playerId: "player-1", displayName: "Aunt Carol" });
+
+    render(
+      <MemoryRouter>
+        <PlayView />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("restoring-session")).toBeInTheDocument();
+
+    lastOnMessage?.({
+      type: "room-state",
+      roomId: "room-1",
+      state: {
+        roomId: "room-1",
+        joinCode: "ABCD",
+        players: [{ playerId: "player-1", displayName: "Aunt Carol", teamId: null, promptCount: 1 }],
+      },
+    });
+
+    await waitFor(() => expect(screen.getByTestId("join-team-1")).toBeInTheDocument());
+    expect(screen.queryByTestId("restoring-session")).not.toBeInTheDocument();
+  });
+
+  it("falls back to the join form and clears the session if the restored player is no longer in the room", async () => {
+    savePlayerSession({ roomId: "room-1", joinCode: "ABCD", playerId: "player-1", displayName: "Aunt Carol" });
+
+    render(
+      <MemoryRouter>
+        <PlayView />
+      </MemoryRouter>,
+    );
+
+    lastOnMessage?.({
+      type: "room-state",
+      roomId: "room-1",
+      state: { roomId: "room-1", joinCode: "ABCD", players: [] },
+    });
+
+    await waitFor(() => expect(screen.getByTestId("join-code-input")).toBeInTheDocument());
+    expect(loadPlayerSession()).toBeNull();
+  });
+
+  it("falls back to the join form if the restored room no longer exists", async () => {
+    savePlayerSession({ roomId: "room-1", joinCode: "ABCD", playerId: "player-1", displayName: "Aunt Carol" });
+
+    render(
+      <MemoryRouter>
+        <PlayView />
+      </MemoryRouter>,
+    );
+
+    lastOnMessage?.({ type: "error", message: "no such room" });
+
+    await waitFor(() => expect(screen.getByTestId("join-code-input")).toBeInTheDocument());
+    expect(loadPlayerSession()).toBeNull();
   });
 
   it("includes a manual switch-to-host link", () => {
