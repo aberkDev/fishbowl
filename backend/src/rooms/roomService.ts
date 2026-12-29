@@ -4,6 +4,7 @@ import type {
   PlayerProjection,
   RoomId,
   RoomStateProjection,
+  RoomStatus,
   TeamId,
 } from "../../../shared/contracts/wsMessages.js";
 import { PROMPTS_PER_PLAYER } from "../../../shared/contracts/wsMessages.js";
@@ -91,6 +92,29 @@ export async function setPlayerTeam(roomId: RoomId, playerId: string, teamId: Te
   return true;
 }
 
+export type StartGameResult = "ok" | "not-first-player" | "no-such-room";
+
+/**
+ * Only the player who joined first (earliest joinedAt) may start the
+ * game, but they may do so at any point — the frontend is responsible
+ * for warning them first if anyone still has unsubmitted prompts; this
+ * never blocks on that itself. Idempotent: starting an already-started
+ * room just succeeds without appending a second event.
+ */
+export async function startGame(roomId: RoomId, playerId: string): Promise<StartGameResult> {
+  const room = await collections.rooms().findOne({ roomId, status: { $ne: "cancelled" } });
+  if (!room) return "no-such-room";
+
+  const firstPlayer = await collections.players().find({ roomId }).sort({ joinedAt: 1 }).limit(1).next();
+  if (!firstPlayer || firstPlayer.playerId !== playerId) return "not-first-player";
+
+  if (room.status !== "in-progress") {
+    await collections.rooms().updateOne({ roomId }, { $set: { status: "in-progress" } });
+    await appendEvent(roomId, "game-started", { startedBy: playerId });
+  }
+  return "ok";
+}
+
 export async function getRoomState(roomId: RoomId): Promise<RoomStateProjection | null> {
   const room = await collections.rooms().findOne({ roomId, status: { $ne: "cancelled" } });
   if (!room) return null;
@@ -105,7 +129,12 @@ export async function getRoomState(roomId: RoomId): Promise<RoomStateProjection 
     promptCount: promptCounts.get(p.playerId as string) ?? 0,
   }));
 
-  return { roomId, joinCode: room.joinCode as string, players: projected };
+  return {
+    roomId,
+    joinCode: room.joinCode as string,
+    status: room.status as RoomStatus,
+    players: projected,
+  };
 }
 
 async function countPromptsByPlayer(roomId: RoomId): Promise<Map<string, number>> {

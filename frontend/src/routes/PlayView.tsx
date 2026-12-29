@@ -21,7 +21,7 @@ const RESTORE_TIMEOUT_MS = 5000;
  * player is still in it.
  */
 export function PlayView(): JSX.Element {
-  const { roomId, playerId, players, setRoom, setPlayerId, applyRoomState, leaveRoom } = useFishbowlStore();
+  const { roomId, playerId, players, status, setRoom, setPlayerId, applyRoomState, leaveRoom } = useFishbowlStore();
   const [codeInput, setCodeInput] = useState("");
   const [nameInput, setNameInput] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -186,6 +186,20 @@ export function PlayView(): JSX.Element {
     }
   }
 
+  /** Only the first player to join sees the "Start game" control at all — the backend rejects it from anyone else too, this just saves everyone else a pointless click. */
+  function onStartGame(): void {
+    if (!socketRef.current || !roomId || !playerId) return;
+
+    const notReady = players.filter((p) => p.promptCount < PROMPTS_PER_PLAYER);
+    if (notReady.length > 0) {
+      const names = notReady.map((p) => p.displayName).join(", ");
+      const warning = `${names} ${notReady.length === 1 ? "hasn't" : "haven't"} submitted all ${PROMPTS_PER_PLAYER} prompts yet. Start the game anyway?`;
+      if (!window.confirm(warning)) return;
+    }
+
+    send(socketRef.current, { type: "start-game", roomId, playerId });
+  }
+
   if (restoring) {
     return (
       <main className={styles.container}>
@@ -237,6 +251,30 @@ export function PlayView(): JSX.Element {
   }
 
   const me = players.find((p) => p.playerId === playerId);
+  const isFirstPlayer = players.length > 0 && players[0].playerId === playerId;
+
+  if (status === "in-progress") {
+    return (
+      <main className={styles.container}>
+        <h1>fishbowl</h1>
+        <p data-testid="game-started">
+          The game has started! {me ? `Playing as ${me.displayName}.` : null}
+        </p>
+        <ul className={styles.roster} data-testid="player-roster">
+          {players.map((p) => (
+            <li key={p.playerId}>
+              {p.displayName}
+              {p.teamId ? ` — ${p.teamId === "team-1" ? "Team 1" : "Team 2"}` : ""}
+              {p.playerId === playerId ? " (you)" : ""}
+            </li>
+          ))}
+        </ul>
+        <button className={styles.leaveButton} onClick={onLeave} data-testid="leave-button">
+          Leave game
+        </button>
+      </main>
+    );
+  }
 
   return (
     <main className={styles.container}>
@@ -285,6 +323,12 @@ export function PlayView(): JSX.Element {
         <p className={styles.error} data-testid="prompt-error">
           {promptError}
         </p>
+      )}
+
+      {isFirstPlayer && (
+        <button className={styles.startGameButton} onClick={onStartGame} data-testid="start-game-button">
+          Start game
+        </button>
       )}
 
       <ul className={styles.roster} data-testid="player-roster">

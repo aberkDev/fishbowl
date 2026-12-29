@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { WebSocket as Socket } from "ws";
 import type { ClientToServerMessage, ServerToClientMessage } from "../../../shared/contracts/wsMessages.js";
-import { addPlayer, getRoomState, removePlayer, setPlayerTeam } from "../rooms/roomService.js";
+import { addPlayer, getRoomState, removePlayer, setPlayerTeam, startGame } from "../rooms/roomService.js";
 
 /**
  * Realtime channel: one room per socket group, broadcasting live state and
@@ -87,6 +87,19 @@ async function handleMessage(roomId: string, socket: Socket, message: ClientToSe
       const ok = await removePlayer(roomId, message.playerId);
       if (!ok) {
         send(socket, { type: "error", message: "no such player in this room" });
+        return;
+      }
+      await broadcastRoomState(roomId);
+      return;
+    }
+    case "start-game": {
+      const result = await startGame(roomId, message.playerId);
+      if (result === "no-such-room") {
+        send(socket, { type: "error", message: "no such room" });
+        return;
+      }
+      if (result === "not-first-player") {
+        send(socket, { type: "error", message: "only the first player to join can start the game" });
         return;
       }
       await broadcastRoomState(roomId);

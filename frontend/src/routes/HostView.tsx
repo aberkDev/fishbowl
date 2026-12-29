@@ -28,7 +28,7 @@ const FishbowlScene = lazy(() =>
  * backend accepts while that flag is on.
  */
 export function HostView(): JSX.Element {
-  const { roomId, joinCode, players, setRoom, applyRoomState, leaveRoom } = useFishbowlStore();
+  const { roomId, joinCode, players, status, setRoom, applyRoomState, leaveRoom } = useFishbowlStore();
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -114,7 +114,13 @@ export function HostView(): JSX.Element {
           <p className={styles.joinCode}>
             Join code <strong data-testid="join-code">{joinCode}</strong>
           </p>
-          <p className={styles.hint}>Open the player view on your phone and enter this code to join.</p>
+          {status === "in-progress" ? (
+            <p className={styles.hint} data-testid="game-status">
+              The game is underway — started by the first player to join.
+            </p>
+          ) : (
+            <p className={styles.hint}>Open the player view on your phone and enter this code to join.</p>
+          )}
           <div className={styles.teams} data-testid="roster">
             <TeamColumn label="Team 1" players={byTeam("team-1")} />
             <TeamColumn label="Team 2" players={byTeam("team-2")} />

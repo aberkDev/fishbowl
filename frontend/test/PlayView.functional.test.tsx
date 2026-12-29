@@ -34,8 +34,9 @@ vi.mock("../src/ws/socket", () => ({
 
 describe("PlayView", () => {
   afterEach(() => {
-    useFishbowlStore.setState({ roomId: null, joinCode: null, playerId: null, players: [] });
+    useFishbowlStore.setState({ roomId: null, joinCode: null, playerId: null, players: [], status: "lobby" });
     sessionStorage.clear();
+    vi.clearAllMocks(); // clears call history only — vi.fn()'s own mocked implementations above are untouched
   });
 
   it("shows a join form before joining a room", () => {
@@ -237,6 +238,101 @@ describe("PlayView", () => {
 
     await waitFor(() => expect(screen.getByTestId("join-code-input")).toBeInTheDocument());
     expect(loadPlayerSession()).toBeNull();
+  });
+
+  /** Joins (establishing the real socketRef start-game is sent over, same as the "leave" tests do), then overrides the roster to whatever the test needs. */
+  async function joinThenSetRoster(players: Array<{ playerId: string; displayName: string; teamId: string | null; promptCount: number }>): Promise<void> {
+    await userEvent.type(screen.getByTestId("join-code-input"), "ABCD");
+    await userEvent.type(screen.getByTestId("display-name-input"), "Aunt Carol");
+    await userEvent.click(screen.getByTestId("join-button"));
+    lastOnMessage?.({ type: "joined", roomId: "room-1", playerId: "player-1" });
+    lastOnMessage?.({ type: "room-state", roomId: "room-1", state: { roomId: "room-1", joinCode: "ABCD", status: "lobby", players } });
+    await waitFor(() => expect(screen.getByTestId("join-team-1")).toBeInTheDocument());
+  }
+
+  it("lets the first player to join start the game straight away once everyone's prompts are in", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm");
+    render(
+      <MemoryRouter>
+        <PlayView />
+      </MemoryRouter>,
+    );
+    await joinThenSetRoster([
+      { playerId: "player-1", displayName: "Aunt Carol", teamId: null, promptCount: 3 },
+      { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-1", promptCount: 3 },
+    ]);
+
+    await userEvent.click(screen.getByTestId("start-game-button"));
+
+    expect(confirmSpy).not.toHaveBeenCalled(); // nobody's incomplete, so no warning needed
+    expect(send).toHaveBeenCalledWith(expect.anything(), { type: "start-game", roomId: "room-1", playerId: "player-1" });
+    confirmSpy.mockRestore();
+  });
+
+  it("warns the first player before starting if someone hasn't submitted all their prompts, and respects cancelling that warning", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(
+      <MemoryRouter>
+        <PlayView />
+      </MemoryRouter>,
+    );
+    await joinThenSetRoster([
+      { playerId: "player-1", displayName: "Aunt Carol", teamId: null, promptCount: 3 },
+      { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-1", promptCount: 1 },
+    ]);
+
+    await userEvent.click(screen.getByTestId("start-game-button"));
+
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringMatching(/Uncle Bob.*hasn't submitted/));
+    expect(send).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ type: "start-game" }));
+
+    confirmSpy.mockReturnValue(true);
+    await userEvent.click(screen.getByTestId("start-game-button"));
+    expect(send).toHaveBeenCalledWith(expect.anything(), { type: "start-game", roomId: "room-1", playerId: "player-1" });
+
+    confirmSpy.mockRestore();
+  });
+
+  it("doesn't show the Start game button to anyone except the first player to join", () => {
+    useFishbowlStore.setState({
+      roomId: "room-1",
+      joinCode: "ABCD",
+      playerId: "player-2",
+      status: "lobby",
+      players: [
+        { playerId: "player-1", displayName: "Aunt Carol", teamId: null, promptCount: 0 },
+        { playerId: "player-2", displayName: "Uncle Bob", teamId: null, promptCount: 0 },
+      ],
+    });
+
+    render(
+      <MemoryRouter>
+        <PlayView />
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByTestId("start-game-button")).not.toBeInTheDocument();
+  });
+
+  it("switches to the in-progress view once the game has started", () => {
+    useFishbowlStore.setState({
+      roomId: "room-1",
+      joinCode: "ABCD",
+      playerId: "player-1",
+      status: "in-progress",
+      players: [{ playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 }],
+    });
+
+    render(
+      <MemoryRouter>
+        <PlayView />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId("game-started")).toBeInTheDocument();
+    expect(screen.queryByTestId("join-team-1")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("start-game-button")).not.toBeInTheDocument();
+    expect(screen.getByTestId("leave-button")).toBeInTheDocument();
   });
 
   it("includes a manual switch-to-host link", () => {

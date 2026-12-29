@@ -130,7 +130,12 @@ describe("WS /ws/rooms/:roomId", () => {
     expect(roomState).toEqual({
       type: "room-state",
       roomId,
-      state: { roomId, joinCode, players: [{ playerId, displayName: "Aunt Carol", teamId: null, promptCount: 0 }] },
+      state: {
+        roomId,
+        joinCode,
+        status: "lobby",
+        players: [{ playerId, displayName: "Aunt Carol", teamId: null, promptCount: 0 }],
+      },
     });
 
     // A second socket (e.g. the host's TV screen) watching the same room
@@ -253,6 +258,73 @@ describe("WS /ws/rooms/:roomId", () => {
 
     const reply = await nextMessage(socket);
     expect(reply).toEqual({ type: "error", message: "no such player in this room" });
+    socket.close();
+  });
+
+  it("lets the first player to join start the game, broadcasting the new status", async () => {
+    const { roomId } = await createRoom("Host");
+    const firstSocket = connect(roomId);
+    await new Promise((resolve) => firstSocket.once("open", resolve));
+    await expectInitialSnapshot(firstSocket, roomId, 0);
+    firstSocket.send(JSON.stringify({ type: "join-room", roomId, displayName: "Aunt Carol" }));
+    const firstJoined = await nextMessage(firstSocket);
+    if (firstJoined.type !== "joined") throw new Error("expected joined");
+    await nextMessage(firstSocket); // room-state from its own join
+
+    const secondSocket = connect(roomId);
+    await new Promise((resolve) => secondSocket.once("open", resolve));
+    await expectInitialSnapshot(secondSocket, roomId, 1);
+    secondSocket.send(JSON.stringify({ type: "join-room", roomId, displayName: "Uncle Bob" }));
+    const secondJoined = await nextMessage(secondSocket);
+    if (secondJoined.type !== "joined") throw new Error("expected joined");
+    await nextMessage(secondSocket); // its own room-state echo
+    await nextMessage(firstSocket); // first socket sees Uncle Bob join too
+
+    firstSocket.send(JSON.stringify({ type: "start-game", roomId, playerId: firstJoined.playerId }));
+
+    const afterStart = await nextMessage(firstSocket);
+    expect(afterStart).toMatchObject({ type: "room-state", state: { status: "in-progress" } });
+
+    firstSocket.close();
+    secondSocket.close();
+  });
+
+  it("rejects start-game from anyone other than the first player to join", async () => {
+    const { roomId } = await createRoom("Host");
+    const firstSocket = connect(roomId);
+    await new Promise((resolve) => firstSocket.once("open", resolve));
+    await expectInitialSnapshot(firstSocket, roomId, 0);
+    firstSocket.send(JSON.stringify({ type: "join-room", roomId, displayName: "Aunt Carol" }));
+    await nextMessage(firstSocket); // joined
+    await nextMessage(firstSocket); // room-state
+
+    const secondSocket = connect(roomId);
+    await new Promise((resolve) => secondSocket.once("open", resolve));
+    await expectInitialSnapshot(secondSocket, roomId, 1);
+    secondSocket.send(JSON.stringify({ type: "join-room", roomId, displayName: "Uncle Bob" }));
+    const secondJoined = await nextMessage(secondSocket);
+    if (secondJoined.type !== "joined") throw new Error("expected joined");
+    await nextMessage(secondSocket); // its own room-state echo
+    await nextMessage(firstSocket); // first socket sees the second join too
+
+    secondSocket.send(JSON.stringify({ type: "start-game", roomId, playerId: secondJoined.playerId }));
+
+    const reply = await nextMessage(secondSocket);
+    expect(reply).toEqual({ type: "error", message: "only the first player to join can start the game" });
+
+    firstSocket.close();
+    secondSocket.close();
+  });
+
+  it("errors starting a room that doesn't exist", async () => {
+    const socket = connect("no-such-room");
+    await new Promise((resolve) => socket.once("open", resolve));
+    await nextMessage(socket); // the connect-time "no such room" error
+
+    socket.send(JSON.stringify({ type: "start-game", roomId: "no-such-room", playerId: "whoever" }));
+
+    const reply = await nextMessage(socket);
+    expect(reply).toEqual({ type: "error", message: "no such room" });
     socket.close();
   });
 });

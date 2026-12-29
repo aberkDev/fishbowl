@@ -40,7 +40,7 @@ vi.mock("../src/ws/socket", () => ({
 
 describe("HostView", () => {
   afterEach(() => {
-    useFishbowlStore.setState({ roomId: null, joinCode: null, playerId: null, players: [] });
+    useFishbowlStore.setState({ roomId: null, joinCode: null, playerId: null, players: [], status: "lobby" });
     startGameShowMusic.mockClear();
     stopGameShowMusic.mockClear();
   });
@@ -83,6 +83,25 @@ describe("HostView", () => {
     await waitFor(() => expect(cancelRoom).toHaveBeenCalledWith("room-1"));
     await waitFor(() => expect(screen.getByTestId("start-button")).toBeInTheDocument());
     expect(stopGameShowMusic).toHaveBeenCalled();
+  });
+
+  it("shows a game-in-progress indicator once the first player starts the game", async () => {
+    render(
+      <MemoryRouter>
+        <HostView />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByTestId("start-button"));
+    await waitFor(() => expect(screen.getByTestId("join-code")).toHaveTextContent("ABCD"));
+
+    useFishbowlStore.getState().applyRoomState({
+      roomId: "room-1",
+      joinCode: "ABCD",
+      status: "in-progress",
+      players: [{ playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 }],
+    });
+
+    await waitFor(() => expect(screen.getByTestId("game-status")).toBeInTheDocument());
   });
 
   it("includes a manual switch-to-player link", () => {

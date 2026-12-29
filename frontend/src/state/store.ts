@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { PlayerProjection, RoomStateProjection } from "../../../shared/contracts/wsMessages";
+import type { PlayerProjection, RoomStateProjection, RoomStatus } from "../../../shared/contracts/wsMessages";
 
 /**
  * Global client state. This is the seam where WebSocket "room-state"
@@ -15,6 +15,8 @@ interface FishbowlState {
   /** Only set on the player that owns this browser tab — the host never joins as a player. */
   playerId: string | null;
   players: PlayerProjection[];
+  /** "lobby" until the first-joined player starts the game. */
+  status: RoomStatus;
 
   setRoom: (roomId: string, joinCode: string) => void;
   setPlayerId: (playerId: string) => void;
@@ -30,9 +32,11 @@ export const useFishbowlStore = create<FishbowlState>((set) => ({
   joinCode: null,
   playerId: null,
   players: [],
+  status: "lobby",
 
   setRoom: (roomId, joinCode) => set({ roomId, joinCode }),
   setPlayerId: (playerId) => set({ playerId }),
-  applyRoomState: (state) => set({ roomId: state.roomId, joinCode: state.joinCode, players: state.players }),
-  leaveRoom: () => set({ roomId: null, joinCode: null, playerId: null, players: [] }),
+  applyRoomState: (state) =>
+    set({ roomId: state.roomId, joinCode: state.joinCode, players: state.players, status: state.status }),
+  leaveRoom: () => set({ roomId: null, joinCode: null, playerId: null, players: [], status: "lobby" }),
 }));
