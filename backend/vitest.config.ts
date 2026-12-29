@@ -4,5 +4,26 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["test/**/*.test.ts"],
+    coverage: {
+      provider: "v8",
+      reporter: ["text", "lcov"],
+      include: ["src/**/*.ts"],
+      // server.ts (process bootstrap) and otel.ts (SDK wiring) are
+      // integration glue, not logic — excluded from the gate rather than
+      // written around with meaningless tests. Everything else counts.
+      exclude: ["**/server.ts", "**/observability/otel.ts"],
+      // Deliberately modest at walking-skeleton stage — ratchet this up
+      // as real game logic lands. The point is to gate regressions now,
+      // not to pretend untested code is tested. `functions` sits lower
+      // because db/mongo.ts's collection accessors are thin wiring that
+      // stays unexercised until the routes calling them are implemented
+      // (today they're all still NOT_IMPLEMENTED stubs).
+      thresholds: {
+        lines: 60,
+        statements: 60,
+        functions: 50,
+        branches: 60,
+      },
+    },
   },
 });

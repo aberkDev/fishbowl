@@ -8,5 +8,24 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./test/setup.ts"],
     include: ["test/**/*.test.{ts,tsx}"],
+    coverage: {
+      provider: "v8",
+      reporter: ["text", "lcov"],
+      include: ["src/**/*.{ts,tsx}"],
+      // main.tsx is ReactDOM bootstrap — glue, not logic.
+      exclude: ["src/main.tsx", "src/vite-env.d.ts"],
+      // See backend/vitest.config.ts for the same rationale: modest and
+      // honest at walking-skeleton stage, ratchet up as real UI lands.
+      // `functions` is lower because createRoom()'s callback and the
+      // GoogleLogin onSuccess handler are exercised by a real OAuth
+      // round-trip, not this tier — that's the full-integration
+      // (Playwright) suite's job per the test strategy.
+      thresholds: {
+        lines: 60,
+        statements: 60,
+        functions: 50,
+        branches: 60,
+      },
+    },
   },
 });
