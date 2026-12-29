@@ -79,8 +79,23 @@ export function SwimmingFish(): JSX.Element {
           const eyeWorldPos = child.getWorldPosition(new THREE.Vector3());
           const worldOutward = eyeWorldPos.sub(bodyWorldPos);
           if (worldOutward.lengthSq() > 1e-6) {
-            const invRotation = new THREE.Matrix4().extractRotation(child.matrixWorld).invert();
-            outwardLocal = worldOutward.normalize().applyMatrix4(invRotation).normalize();
+            worldOutward.normalize();
+            // Project the world-space direction onto this mesh's own local
+            // axes (read straight from matrixWorld's columns) via dot
+            // products, rather than inverting an extracted rotation — the
+            // right eye's world matrix has a negative determinant (a
+            // mirrored rig, confirmed by logging it), and extractRotation
+            // assumes a proper rotation, silently producing garbage for a
+            // mirrored transform.
+            const m = child.matrixWorld.elements;
+            const xAxis = new THREE.Vector3(m[0], m[1], m[2]).normalize();
+            const yAxis = new THREE.Vector3(m[4], m[5], m[6]).normalize();
+            const zAxis = new THREE.Vector3(m[8], m[9], m[10]).normalize();
+            outwardLocal = new THREE.Vector3(
+              worldOutward.dot(xAxis),
+              worldOutward.dot(yAxis),
+              worldOutward.dot(zAxis),
+            ).normalize();
           }
         }
 
