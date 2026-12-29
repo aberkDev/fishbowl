@@ -4,8 +4,8 @@
 # source of truth that `state` projections below are computed from.
 
 Room: {
-  shape: sql_table
-  roomId: string {constraint: primary_key}
+  shape: sql-table
+  roomId: string {constraint: primary-key}
   joinCode: string
   status: "lobby | active | complete"
   currentRoundOrdinal: int
@@ -13,50 +13,50 @@ Room: {
 }
 
 Team: {
-  shape: sql_table
-  teamId: string {constraint: primary_key}
-  roomId: string {constraint: foreign_key}
+  shape: sql-table
+  teamId: string {constraint: primary-key}
+  roomId: string {constraint: foreign-key}
   name: string
 }
 
 Player: {
-  shape: sql_table
-  playerId: string {constraint: primary_key}
-  roomId: string {constraint: foreign_key}
-  teamId: string {constraint: foreign_key}
+  shape: sql-table
+  playerId: string {constraint: primary-key}
+  roomId: string {constraint: foreign-key}
+  teamId: string {constraint: foreign-key}
   displayName: string
 }
 
 Prompt: {
-  shape: sql_table
-  promptId: string {constraint: primary_key}
-  roomId: string {constraint: foreign_key}
-  authorPlayerId: string {constraint: foreign_key}
+  shape: sql-table
+  promptId: string {constraint: primary-key}
+  roomId: string {constraint: foreign-key}
+  authorPlayerId: string {constraint: foreign-key}
   text: string
 }
 
 Round: {
-  shape: sql_table
-  roundId: string {constraint: primary_key}
-  roomId: string {constraint: foreign_key}
+  shape: sql-table
+  roundId: string {constraint: primary-key}
+  roomId: string {constraint: foreign-key}
   ordinal: "1 | 2 | 3"
   type: "taboo | charades | one-word"
 }
 
 Turn: {
-  shape: sql_table
-  turnId: string {constraint: primary_key}
-  roundId: string {constraint: foreign_key}
-  teamId: string {constraint: foreign_key}
-  clueGiverPlayerId: string {constraint: foreign_key}
+  shape: sql-table
+  turnId: string {constraint: primary-key}
+  roundId: string {constraint: foreign-key}
+  teamId: string {constraint: foreign-key}
+  clueGiverPlayerId: string {constraint: foreign-key}
   startedAt: datetime
   endedAt: datetime
 }
 
 Event: {
-  shape: sql_table
-  eventId: string {constraint: primary_key}
-  roomId: string {constraint: foreign_key}
+  shape: sql-table
+  eventId: string {constraint: primary-key}
+  roomId: string {constraint: foreign-key}
   type: "RoomCreated | PlayerJoined | RoundStarted | TurnStarted | PromptGuessed | PromptSkipped | TurnEnded | RoundEnded | GameEnded"
   payload: json
   occurredAt: datetime
