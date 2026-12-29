@@ -1,0 +1,17 @@
+# Local dev only — just enough to let `npm run dev` from the repo root
+# bring up a real MongoDB for the backend without the user installing
+# Mongo themselves. Not used by CI or any deploy path.
+services:
+  mongo:
+    image: mongo:7
+    ports:
+      # Host port 27018, not the default 27017 — this machine already runs
+      # another project's MongoDB on 27017. Must match MONGODB_URI in
+      # backend/.env.example and the dev:wait-mongo/dev:backend scripts
+      # in the root package.json.
+      - "27018:27017"
+    volumes:
+      - fishbowl-mongo-data:/data/db
+
+volumes:
+  fishbowl-mongo-data:

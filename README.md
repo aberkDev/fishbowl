@@ -15,14 +15,31 @@ See [`FOUNDATION-PLAN.md`](./FOUNDATION-PLAN.md) for the full design decisions b
 
 ## Running locally
 
-Each component is independently buildable/testable. Requires Node 20+, Docker (for MongoDB /
-Testcontainers), and a local MongoDB instance for `backend` (or let Testcontainers spin one up for
-functional tests).
+Each component is independently buildable/testable/deployable — the root `package.json` only
+orchestrates local dev convenience, it isn't a build dependency for either one.
+
+### Everything at once (recommended)
+
+Requires Node 20+ and Docker (for the local MongoDB container — note it binds host port **27018**,
+not the default 27017, to avoid clashing with any other project's Mongo on this machine).
+
+```sh
+npm run install:all   # one-time: installs backend/ and frontend/ deps
+npm run dev            # starts Mongo (docker compose), backend, and frontend together
+npm run dev:down       # stops the Mongo container when you're done
+```
+
+`npm run dev` brings up Mongo, waits for it to accept connections, then runs the backend and
+frontend dev servers together (backend on :3000, frontend on :5173), each logged with its own
+color-coded prefix. Ctrl+C stops both dev servers; the Mongo container keeps running until you run
+`npm run dev:down` (so restarting `npm run dev` is fast — no need to recreate the database).
+
+### One component at a time
 
 ```sh
 # backend
 cd backend
-cp .env.example .env   # fill in real values once they exist
+cp .env.example .env   # fill in real values once they exist; defaults point at :27018 Mongo
 npm install
 npm run dev
 

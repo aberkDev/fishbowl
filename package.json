@@ -1,0 +1,19 @@
+{
+  "name": "fishbowl",
+  "private": true,
+  "description": "Dev-only orchestration for the fishbowl monorepo. backend/ and frontend/ remain independently buildable/testable/deployable — this just makes local dev convenient.",
+  "scripts": {
+    "dev": "npm run dev:mongo && npm run dev:wait-mongo && concurrently -k -n backend,frontend -c green,magenta \"npm:dev:backend\" \"npm:dev:frontend\"",
+    "dev:mongo": "docker compose up -d mongo",
+    "dev:wait-mongo": "wait-on tcp:localhost:27018",
+    "dev:backend": "cross-env MONGODB_URI=mongodb://localhost:27018/fishbowl npm run dev --prefix backend",
+    "dev:frontend": "npm run dev --prefix frontend",
+    "dev:down": "docker compose down",
+    "install:all": "npm install --prefix backend && npm install --prefix frontend"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2",
+    "cross-env": "^7.0.3",
+    "wait-on": "^7.2.0"
+  }
+}
