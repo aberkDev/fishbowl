@@ -180,6 +180,52 @@ describe("WS /ws/rooms/:roomId", () => {
     socket.close();
   });
 
+  it("lets a player leave on their own, dropping just them from the roster", async () => {
+    const { roomId } = await createRoom("Host");
+
+    const leavingSocket = connect(roomId);
+    await new Promise((resolve) => leavingSocket.once("open", resolve));
+    await expectInitialSnapshot(leavingSocket, roomId, 0);
+    leavingSocket.send(JSON.stringify({ type: "join-room", roomId, displayName: "Cousin Dana" }));
+    const joined = await nextMessage(leavingSocket);
+    if (joined.type !== "joined") throw new Error("expected joined");
+    await nextMessage(leavingSocket); // room-state from the join itself
+
+    const watcherSocket = connect(roomId);
+    await new Promise((resolve) => watcherSocket.once("open", resolve));
+    await expectInitialSnapshot(watcherSocket, roomId, 1);
+
+    leavingSocket.send(JSON.stringify({ type: "leave-room", roomId, playerId: joined.playerId }));
+
+    const afterLeaveSeenByLeaver = await nextMessage(leavingSocket);
+    expect(afterLeaveSeenByLeaver.type).toBe("room-state");
+    if (afterLeaveSeenByLeaver.type === "room-state") {
+      expect(afterLeaveSeenByLeaver.state.players).toHaveLength(0);
+    }
+
+    const afterLeaveSeenByWatcher = await nextMessage(watcherSocket);
+    expect(afterLeaveSeenByWatcher.type).toBe("room-state");
+    if (afterLeaveSeenByWatcher.type === "room-state") {
+      expect(afterLeaveSeenByWatcher.state.players).toHaveLength(0);
+    }
+
+    leavingSocket.close();
+    watcherSocket.close();
+  });
+
+  it("errors leaving for a player that doesn't exist", async () => {
+    const { roomId } = await createRoom("Host");
+    const socket = connect(roomId);
+    await new Promise((resolve) => socket.once("open", resolve));
+    await expectInitialSnapshot(socket, roomId, 0);
+
+    socket.send(JSON.stringify({ type: "leave-room", roomId, playerId: "no-such-player" }));
+
+    const reply = await nextMessage(socket);
+    expect(reply).toEqual({ type: "error", message: "no such player in this room" });
+    socket.close();
+  });
+
   it("broadcasts room-cancelled to every socket when the host cancels, via the REST endpoint", async () => {
     const { roomId } = await createRoom("Host");
     const socket = connect(roomId);

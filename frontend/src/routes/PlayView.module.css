@@ -125,6 +125,24 @@
   padding: 0.25rem 0;
 }
 
+.leaveButton {
+  display: block;
+  margin: 1.5rem auto 0;
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 600;
+  padding: 0.5rem 1.25rem;
+  border: 1px solid #c33;
+  border-radius: 999px;
+  color: #a3291a;
+  background: transparent;
+  cursor: pointer;
+}
+
+.leaveButton:hover {
+  background: #fdeceb;
+}
+
 .switchLink {
   display: inline-block;
   margin-top: 2rem;

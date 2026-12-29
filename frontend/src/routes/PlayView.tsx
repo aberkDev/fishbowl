@@ -148,6 +148,16 @@ export function PlayView(): JSX.Element {
     send(socketRef.current, { type: "join-team", roomId, playerId, teamId });
   }
 
+  function onLeave(): void {
+    if (socketRef.current && roomId && playerId) {
+      send(socketRef.current, { type: "leave-room", roomId, playerId });
+    }
+    socketRef.current?.close();
+    socketRef.current = null;
+    clearPlayerSession();
+    leaveRoom();
+  }
+
   async function onSubmitPrompt(event: React.FormEvent): Promise<void> {
     event.preventDefault();
     setPromptError(null);
@@ -287,6 +297,10 @@ export function PlayView(): JSX.Element {
           </li>
         ))}
       </ul>
+
+      <button className={styles.leaveButton} onClick={onLeave} data-testid="leave-button">
+        Leave game
+      </button>
     </main>
   );
 }

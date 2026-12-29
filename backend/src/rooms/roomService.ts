@@ -74,6 +74,15 @@ export async function addPlayer(roomId: RoomId, displayName: string): Promise<st
   return playerId;
 }
 
+/** A player leaving on their own (the "Leave game" button) rather than the host cancelling the room — just that one player drops out of the roster. */
+export async function removePlayer(roomId: RoomId, playerId: string): Promise<boolean> {
+  const result = await collections.players().deleteOne({ playerId, roomId });
+  if (result.deletedCount === 0) return false;
+
+  await appendEvent(roomId, "player-left", { playerId });
+  return true;
+}
+
 export async function setPlayerTeam(roomId: RoomId, playerId: string, teamId: TeamId): Promise<boolean> {
   const result = await collections.players().updateOne({ playerId, roomId }, { $set: { teamId } });
   if (result.matchedCount === 0) return false;

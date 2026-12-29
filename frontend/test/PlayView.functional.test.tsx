@@ -6,6 +6,7 @@ import { PlayView } from "../src/routes/PlayView";
 import { useFishbowlStore } from "../src/state/store";
 import { submitPrompt } from "../src/api/client";
 import { loadPlayerSession, savePlayerSession } from "../src/state/playerSession";
+import { send } from "../src/ws/socket";
 
 vi.mock("../src/api/client", () => ({
   resolveJoinCode: vi.fn(async (code: string) =>
@@ -137,6 +138,25 @@ describe("PlayView", () => {
 
     await waitFor(() => expect(screen.getByTestId("join-code-input")).toBeInTheDocument());
     expect(screen.getByTestId("join-error")).toHaveTextContent(/cancelled/i);
+  });
+
+  it("lets a joined player leave, clearing their session and returning to the join form", async () => {
+    render(
+      <MemoryRouter>
+        <PlayView />
+      </MemoryRouter>,
+    );
+    await userEvent.type(screen.getByTestId("join-code-input"), "ABCD");
+    await userEvent.type(screen.getByTestId("display-name-input"), "Aunt Carol");
+    await userEvent.click(screen.getByTestId("join-button"));
+    lastOnMessage?.({ type: "joined", roomId: "room-1", playerId: "player-1" });
+    await waitFor(() => expect(screen.getByTestId("leave-button")).toBeInTheDocument());
+
+    await userEvent.click(screen.getByTestId("leave-button"));
+
+    expect(send).toHaveBeenCalledWith(expect.anything(), { type: "leave-room", roomId: "room-1", playerId: "player-1" });
+    expect(screen.getByTestId("join-code-input")).toBeInTheDocument();
+    expect(loadPlayerSession()).toBeNull();
   });
 
   it("saves a session once joined, so a refresh can restore it", async () => {

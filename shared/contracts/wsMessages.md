@@ -10,6 +10,7 @@ whenever a message type changes.
 |---|---|
 | `join-room` | A player's phone connects and submits a display name to join the lobby (the host also joins its own room this way, as the first "player"). |
 | `join-team` | A player taps "Team 1" or "Team 2" to self-organize (can be sent again later to switch teams). |
+| `leave-room` | A player taps "Leave game" on their own phone — only that player drops out of the roster; the room itself keeps going for everyone else (contrast `room-cancelled`, which is the host ending it for everyone). |
 | `start-turn` | The current clue-giver's device signals they're ready and the timer should start. **NOT_IMPLEMENTED.** |
 | `mark-correct` | The clue-giver (or a team teammate with the control, TBD in implementation) marks the current prompt as guessed. **NOT_IMPLEMENTED.** |
 | `mark-skip` | The current prompt is skipped without being guessed. **NOT_IMPLEMENTED.** |

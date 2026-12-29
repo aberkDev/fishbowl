@@ -41,6 +41,7 @@ export interface RoomStateProjection {
 export type ClientToServerMessage =
   | { type: "join-room"; roomId: RoomId; displayName: string }
   | { type: "join-team"; roomId: RoomId; playerId: PlayerId; teamId: TeamId }
+  | { type: "leave-room"; roomId: RoomId; playerId: PlayerId }
   | { type: "start-turn"; roomId: RoomId; turnId: string }
   | { type: "mark-correct"; roomId: RoomId; turnId: string; promptId: PromptId }
   | { type: "mark-skip"; roomId: RoomId; turnId: string; promptId: PromptId }
