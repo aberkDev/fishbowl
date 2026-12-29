@@ -1,15 +1,17 @@
-import { playRecordedLine, stopRecordedPlayback } from "./fishVoicePlayback";
+import { playAudioUrl, stopAudioPlayback } from "./audioPlayback";
+import { synthesizeLineUrl } from "./fishVoiceSynth";
 
 /**
- * Each fish's line is voiced from a prerecorded clip (see
- * fishVoicePlayback.ts/scripts/generate-fish-audio.mjs) for a real,
- * distinct-sounding voice per fish instead of a robotic one. The browser's
- * own Web Speech API is kept only as a fallback — no third-party service,
- * no API key, nothing to stand up server-side — for any line whose clip
- * doesn't exist yet (e.g. just added/edited and not yet regenerated).
+ * Each fish's line is voiced with real neural text-to-speech, synthesized
+ * on the fly in the browser (see fishVoiceSynth.ts) for a genuinely
+ * distinct, natural-sounding voice per fish. The browser's own Web
+ * Speech API is kept only as a last-resort fallback — no third-party
+ * service, no API key, nothing to stand up server-side — for whenever
+ * synthesis itself isn't available (offline on first use, no
+ * WASM/OPFS support, etc.).
  */
 
-const FISH_VOICE_PROFILES = [
+const FALLBACK_VOICE_PROFILES = [
   { pitch: 1.15, rate: 1.0 }, // fish 0 — blue
   { pitch: 0.82, rate: 0.95 }, // fish 1 — purple
   { pitch: 1.35, rate: 1.08 }, // fish 2 — orange
@@ -45,7 +47,7 @@ async function speakViaBrowserSynthesis(fishIndex: number, text: string): Promis
   if (!synth) return;
 
   const voices = await loadVoices();
-  const profile = FISH_VOICE_PROFILES[fishIndex % FISH_VOICE_PROFILES.length];
+  const profile = FALLBACK_VOICE_PROFILES[fishIndex % FALLBACK_VOICE_PROFILES.length];
 
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.pitch = profile.pitch;
@@ -61,15 +63,18 @@ async function speakViaBrowserSynthesis(fishIndex: number, text: string): Promis
   });
 }
 
-/** Resolves once the line finishes (recorded clip, or the speech-synthesis fallback) — lets a caller await one line at a time. */
+/** Resolves once the line finishes (synthesized neural voice, or the speech-synthesis fallback) — lets a caller await one line at a time. */
 export async function speakLine(fishIndex: number, lineId: string, text: string): Promise<void> {
-  const played = await playRecordedLine(lineId);
-  if (played) return;
+  const url = await synthesizeLineUrl(fishIndex, lineId, text);
+  if (url) {
+    const played = await playAudioUrl(url);
+    if (played) return;
+  }
 
   await speakViaBrowserSynthesis(fishIndex, text);
 }
 
 export function cancelSpeech(): void {
-  stopRecordedPlayback();
+  stopAudioPlayback();
   window.speechSynthesis?.cancel();
 }

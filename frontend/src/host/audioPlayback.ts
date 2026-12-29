@@ -2,26 +2,23 @@ import { getSharedAudioContext } from "./audioContext";
 import { useFishVoiceStore } from "./fishVoiceStore";
 
 /**
- * Plays a fish's prerecorded line (see scripts/generate-fish-audio.mjs —
- * generated with a local neural TTS, piper, so each fish sounds like an
- * actual distinct voice rather than the browser's built-in robotic one),
- * sampling its live volume into fishVoiceStore.speakingAmplitude as it
- * plays so SwimmingFish's mouth can move with the real words.
+ * Plays an audio URL (a synthesized fish line's object URL — see
+ * fishVoiceSynth.ts), sampling its live volume into
+ * fishVoiceStore.speakingAmplitude as it plays so SwimmingFish's mouth
+ * can move with the real words.
  *
- * Resolves `true` if a recorded clip played to completion, `false` if one
- * doesn't exist yet (e.g. a line was added/edited since the audio was
- * last generated) or failed to load — the caller falls back to the
- * browser's own speech synthesis in that case, so new/edited lines still
- * get spoken even before their clip exists.
+ * Resolves `true` if it played to completion, `false` if it failed to
+ * load/play — the caller falls back to the browser's own speech
+ * synthesis in that case.
  */
 
 let currentAudio: HTMLAudioElement | null = null;
 let settleCurrent: ((played: boolean) => void) | null = null;
 
-export async function playRecordedLine(lineId: string): Promise<boolean> {
+export async function playAudioUrl(url: string): Promise<boolean> {
   if (typeof Audio === "undefined") return false;
 
-  const audio = new Audio(`/audio/fish-script/${lineId}.wav`);
+  const audio = new Audio(url);
   currentAudio = audio;
   const ctx = getSharedAudioContext();
 
@@ -85,8 +82,8 @@ export async function playRecordedLine(lineId: string): Promise<boolean> {
   });
 }
 
-/** Halts whatever recorded clip is currently playing (e.g. FishHostDirector unmounting mid-line), settling its promise rather than leaving it hanging. */
-export function stopRecordedPlayback(): void {
+/** Halts whatever clip is currently playing (e.g. FishHostDirector unmounting mid-line), settling its promise rather than leaving it hanging. */
+export function stopAudioPlayback(): void {
   currentAudio?.pause();
   settleCurrent?.(false);
 }

@@ -1,12 +1,12 @@
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
-import { playRecordedLine, stopRecordedPlayback } from "../src/host/fishVoicePlayback";
+import { playAudioUrl, stopAudioPlayback } from "../src/host/audioPlayback";
 import { useFishVoiceStore } from "../src/host/fishVoiceStore";
 
 /**
  * jsdom doesn't implement real media playback (play()/pause() just log a
  * "not implemented" warning and no media events ever fire), so this fakes
  * the Audio element itself rather than relying on jsdom's real one —
- * proving playRecordedLine's own resolve/fallback logic, not an actual
+ * proving playAudioUrl's own resolve/fallback logic, not an actual
  * browser's audio pipeline (that only a real browser, or the Playwright
  * full-integration tier, can prove).
  */
@@ -29,7 +29,7 @@ class FakeAudio {
   }
 
   pause(): void {
-    // no-op — tests settle playback via stopRecordedPlayback(), not a real pause event
+    // no-op — tests settle playback via stopAudioPlayback(), not a real pause event
   }
 
   fire(event: string): void {
@@ -37,7 +37,7 @@ class FakeAudio {
   }
 }
 
-describe("playRecordedLine / stopRecordedPlayback", () => {
+describe("playAudioUrl / stopAudioPlayback", () => {
   const OriginalAudio = globalThis.Audio;
 
   beforeEach(() => {
@@ -51,19 +51,19 @@ describe("playRecordedLine / stopRecordedPlayback", () => {
     useFishVoiceStore.setState({ speakingFishIndex: null, speakingAmplitude: 0 });
   });
 
-  it("resolves true and points at the line's own clip when it plays to completion", async () => {
-    const promise = playRecordedLine("intro-01");
+  it("resolves true and points at the given URL when it plays to completion", async () => {
+    const promise = playAudioUrl("blob:fake-url-1");
     await Promise.resolve();
 
     const audio = FakeAudio.instances[0];
-    expect(audio.src).toContain("/audio/fish-script/intro-01.wav");
+    expect(audio.src).toBe("blob:fake-url-1");
     audio.fire("ended");
 
     await expect(promise).resolves.toBe(true);
   });
 
   it("resolves false so the caller can fall back, when the clip fails to load", async () => {
-    const promise = playRecordedLine("not-yet-recorded");
+    const promise = playAudioUrl("blob:fake-url-2");
     await Promise.resolve();
 
     FakeAudio.instances[0].fire("error");
@@ -71,11 +71,11 @@ describe("playRecordedLine / stopRecordedPlayback", () => {
     await expect(promise).resolves.toBe(false);
   });
 
-  it("stopRecordedPlayback settles an in-flight clip instead of hanging forever", async () => {
-    const promise = playRecordedLine("intro-02");
+  it("stopAudioPlayback settles an in-flight clip instead of hanging forever", async () => {
+    const promise = playAudioUrl("blob:fake-url-3");
     await Promise.resolve();
 
-    stopRecordedPlayback();
+    stopAudioPlayback();
 
     await expect(promise).resolves.toBe(false);
   });

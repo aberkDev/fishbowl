@@ -1,5 +1,5 @@
 export interface ScriptLine {
-  /** Stable key for this line's prerecorded audio clip — see host/fishVoicePlayback.ts and scripts/generate-fish-audio.mjs. Editing a line's text without changing its id means re-running the generator to pick up the change. */
+  /** Stable key this line's synthesized audio is cached under in memory (see host/fishVoiceSynth.ts) — editing the text without changing the id reuses the old cached clip for the rest of the session, so give an edited line a new id. */
   id: string;
   /** Which of the 3 swimming fish delivers this line (0 = blue, 1 = purple, 2 = orange). */
   fishIndex: 0 | 1 | 2;
@@ -10,10 +10,9 @@ export interface ScriptLine {
  * The fish hosts' welcome/instructions script, recited once in order when
  * the lobby opens. This is a first-draft script, not final copy — it's
  * meant to be edited freely (and split/reworded) once you've heard it
- * read aloud. Each line is voiced from a prerecorded clip (see
- * fishVoicePlayback.ts); editing text here needs scripts/generate-fish-audio.mjs
- * re-run to regenerate that line's clip, or it'll fall back to the
- * browser's (more robotic) built-in voice until it is.
+ * read aloud. Each line is voiced with real neural TTS, synthesized on
+ * the fly in the browser (see fishVoiceSynth.ts) — editing the text here
+ * just works the next time that line is spoken, no regeneration step.
  */
 export const INTRO_SCRIPT: ScriptLine[] = [
   { id: "intro-01", fishIndex: 0, text: "Well hello there! Welcome to Fishbowl." },
@@ -49,8 +48,7 @@ export const INTRO_SCRIPT: ScriptLine[] = [
  * script is done, each poking fun at the host's own family. Intentionally
  * empty for now — the actual lines are being provided separately. The
  * idle-chatter timer in FishHostDirector simply does nothing while this
- * is empty, so there's no placeholder text accidentally shipped here. Give
- * each new line its own "sarcastic-NN" id when they're added, and re-run
- * scripts/generate-fish-audio.mjs.
+ * is empty, so there's no placeholder text accidentally shipped here.
+ * Give each new line its own "sarcastic-NN" id when they're added.
  */
 export const SARCASTIC_LINES: ScriptLine[] = [];
