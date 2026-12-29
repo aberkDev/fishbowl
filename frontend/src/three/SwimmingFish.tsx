@@ -48,7 +48,20 @@ export function SwimmingFish(): JSX.Element {
   // sits on the visible surface, and parented as its child so it inherits
   // the eye's own bone-driven swim animation for free.
   useEffect(() => {
-    scene.updateMatrixWorld(true);
+    const root = group.current;
+    if (!root) return;
+
+    // Update from the *true* top of this subtree, not from `scene` itself.
+    // `scene` (the glTF's own root) has a parent — this wrapping <group>,
+    // which applies the model's normalizing `scale`. Object3D.updateMatrixWorld
+    // uses its parent's matrixWorld as-is rather than recomputing it, and at
+    // this point (a useEffect firing right after mount, before R3F's own
+    // first render pass) the wrapping group's matrixWorld may still be its
+    // stale initial identity. Calling updateMatrixWorld(true) from `scene`
+    // instead of from here silently computed every eye position in an
+    // unscaled frame, which is what actually broke the pupil placement —
+    // not the mirrored-rig math that was fixed (and now removed) before.
+    root.updateMatrixWorld(true);
 
     // Reference point for "outward": the body mesh's own world position.
     // The vector from there to each eye approximates the direction that
@@ -74,37 +87,37 @@ export function SwimmingFish(): JSX.Element {
         const sphere = child.geometry.boundingSphere;
         if (!sphere) return;
 
-        let outwardLocal = new THREE.Vector3(0, 0, 1);
+        // Do all the directional reasoning in world space, where
+        // "outward" is unambiguous, then convert the single resulting
+        // point back into this mesh's local space with worldToLocal —
+        // which inverts the mesh's *full* matrix (translation, rotation,
+        // and scale together) in one step. Earlier attempts tried to
+        // decompose just the rotation out of matrixWorld and apply its
+        // inverse, which silently breaks for the right eye specifically:
+        // its world matrix has a negative determinant (the rig mirrors
+        // the left eye to build the right one), which extractRotation
+        // doesn't handle. worldToLocal sidesteps that decomposition
+        // entirely.
+        const worldBox = new THREE.Box3().setFromObject(child);
+        const worldCenter = worldBox.getCenter(new THREE.Vector3());
+        const worldSize = worldBox.getSize(new THREE.Vector3());
+        const worldRadius = Math.max(worldSize.x, worldSize.y, worldSize.z) / 2 || sphere.radius;
+
+        let worldOutward = new THREE.Vector3(0, 0, 1);
         if (bodyWorldPos) {
-          const eyeWorldPos = child.getWorldPosition(new THREE.Vector3());
-          const worldOutward = eyeWorldPos.sub(bodyWorldPos);
-          if (worldOutward.lengthSq() > 1e-6) {
-            worldOutward.normalize();
-            // Project the world-space direction onto this mesh's own local
-            // axes (read straight from matrixWorld's columns) via dot
-            // products, rather than inverting an extracted rotation — the
-            // right eye's world matrix has a negative determinant (a
-            // mirrored rig, confirmed by logging it), and extractRotation
-            // assumes a proper rotation, silently producing garbage for a
-            // mirrored transform.
-            const m = child.matrixWorld.elements;
-            const xAxis = new THREE.Vector3(m[0], m[1], m[2]).normalize();
-            const yAxis = new THREE.Vector3(m[4], m[5], m[6]).normalize();
-            const zAxis = new THREE.Vector3(m[8], m[9], m[10]).normalize();
-            outwardLocal = new THREE.Vector3(
-              worldOutward.dot(xAxis),
-              worldOutward.dot(yAxis),
-              worldOutward.dot(zAxis),
-            ).normalize();
-          }
+          const candidate = worldCenter.clone().sub(bodyWorldPos);
+          if (candidate.lengthSq() > 1e-6) worldOutward = candidate.normalize();
         }
+
+        const worldTarget = worldCenter.clone().addScaledVector(worldOutward, worldRadius * 0.8);
+        const localTarget = child.worldToLocal(worldTarget.clone());
 
         const pupil = new THREE.Mesh(
           new THREE.SphereGeometry(sphere.radius * 0.45, 16, 16),
           new THREE.MeshBasicMaterial({ color: "#0b0b0b" }),
         );
         pupil.name = "SyntheticPupil";
-        pupil.position.copy(sphere.center).addScaledVector(outwardLocal, sphere.radius * 0.8);
+        pupil.position.copy(localTarget);
         child.add(pupil);
       }
     });
