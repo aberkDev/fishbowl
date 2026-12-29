@@ -39,7 +39,13 @@ export function FishbowlScene(): JSX.Element {
         </Environment>
         <Suspense fallback={null}>
           <Fishbowl />
-          <SwimmingFish />
+          {/* Three instances of the same rigged model, spread evenly
+              around the shared circular swim path (2π/3 apart) so they
+              never swim on top of each other, with slightly different
+              radius/size for visual variety. */}
+          <SwimmingFish color="#2f6fd1" orbitPhase={0} radiusScale={0.85} sizeScale={0.9} />
+          <SwimmingFish color="#9b4fd1" orbitPhase={(Math.PI * 2) / 3} radiusScale={1} sizeScale={1} />
+          <SwimmingFish color="#ff8c1a" orbitPhase={(Math.PI * 4) / 3} radiusScale={1.1} sizeScale={0.85} />
         </Suspense>
         <OrbitControls
           enablePan={false}

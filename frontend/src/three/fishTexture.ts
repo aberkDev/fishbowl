@@ -14,6 +14,14 @@ import * as THREE from "three";
  */
 let cached: THREE.CanvasTexture | undefined;
 
+/**
+ * Deliberately neutral (grayscale) rather than baking in a specific hue:
+ * this is shared across every fish instance (blue/purple/orange, see
+ * SwimmingFish's `color` prop), and each instance's material.color is
+ * what actually tints it. A colored gradient here would blend with that
+ * tint instead of just shading it, muddying every color but whichever
+ * one this texture happened to be authored in.
+ */
 export function getFishSkinTexture(): THREE.CanvasTexture {
   if (cached) return cached;
 
@@ -23,11 +31,15 @@ export function getFishSkinTexture(): THREE.CanvasTexture {
   canvas.height = size;
   const ctx = canvas.getContext("2d")!;
 
-  // Countershading: darker teal "back", lighter cream "belly".
+  // Countershading: darker "back", lighter "belly" — grayscale so it
+  // only ever shades the per-instance tint, never competes with it. Kept
+  // fairly light/low-contrast: a warm tint (orange especially) reads as
+  // muddy brown once multiplied by a dark enough gray, where cool tints
+  // (blue/purple) stay readable even when darkened.
   const gradient = ctx.createLinearGradient(0, 0, 0, size);
-  gradient.addColorStop(0, "#2f7a93");
-  gradient.addColorStop(0.55, "#4fa8c2");
-  gradient.addColorStop(1, "#ecdfb0");
+  gradient.addColorStop(0, "#a4acaf");
+  gradient.addColorStop(0.55, "#c3cacc");
+  gradient.addColorStop(1, "#f7f4ea");
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, size, size);
 
@@ -36,7 +48,7 @@ export function getFishSkinTexture(): THREE.CanvasTexture {
     const x = Math.random() * size;
     const y = Math.random() * size;
     const r = 1.5 + Math.random() * 2.5;
-    const shade = Math.random() > 0.5 ? "rgba(20,60,75,0.18)" : "rgba(255,255,255,0.15)";
+    const shade = Math.random() > 0.5 ? "rgba(40,45,48,0.18)" : "rgba(255,255,255,0.18)";
     ctx.beginPath();
     ctx.ellipse(x, y, r, r * 0.6, Math.random() * Math.PI, 0, Math.PI * 2);
     ctx.fillStyle = shade;

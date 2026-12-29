@@ -2,11 +2,22 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { useAnimations, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
+import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { getFishSkinTexture } from "./fishTexture";
 
 const MODEL_URL = "/models/wubby.glb";
 const BOWL_RADIUS = 1.6;
 const TARGET_FISH_LENGTH = 1.1;
+
+export interface SwimmingFishProps {
+  /** Tint applied to the body; the shared skin texture is grayscale shading only. */
+  color?: string;
+  /** Phase offset (radians) along the shared circular swim path, so multiple fish spread out instead of swimming on top of each other. */
+  orbitPhase?: number;
+  /** Multiplier on the orbit radius and on this fish's own size, for variety between instances sharing one bowl. */
+  radiusScale?: number;
+  sizeScale?: number;
+}
 
 /**
  * Wubby — a CC0 (public domain) rigged fish from BlendSwap, converted from
@@ -14,9 +25,23 @@ const TARGET_FISH_LENGTH = 1.1;
  * Its baked "Swimming" action is the body's undulating swim cycle; the
  * circular path around the bowl is driven here, independent of that clip.
  */
-export function SwimmingFish(): JSX.Element {
+export function SwimmingFish({
+  color = "#5fb3d9",
+  orbitPhase = 0,
+  radiusScale = 1,
+  sizeScale = 1,
+}: SwimmingFishProps): JSX.Element {
   const group = useRef<THREE.Group>(null);
-  const { scene, animations } = useGLTF(MODEL_URL);
+  const { scene: sourceScene, animations } = useGLTF(MODEL_URL);
+
+  // useGLTF caches and returns the *same* scene/skeleton instance on every
+  // call for this URL — rendering it directly from more than one
+  // <SwimmingFish> would make every fish move as a single shared object
+  // instead of independent ones. SkeletonUtils.clone deep-clones the whole
+  // hierarchy and rebinds the skinned mesh to its own cloned skeleton,
+  // which a plain Object3D.clone() does not do correctly for a rigged,
+  // animated model.
+  const scene = useMemo(() => cloneSkeleton(sourceScene) as THREE.Group, [sourceScene]);
   const { actions } = useAnimations(animations, group);
 
   // The source model's scale is whatever Blender units it was authored
@@ -27,8 +52,8 @@ export function SwimmingFish(): JSX.Element {
     const size = new THREE.Vector3();
     box.getSize(size);
     const maxDimension = Math.max(size.x, size.y, size.z) || 1;
-    return TARGET_FISH_LENGTH / maxDimension;
-  }, [scene]);
+    return (TARGET_FISH_LENGTH * sizeScale) / maxDimension;
+  }, [scene, sizeScale]);
 
   // The source file ships with solid material colors and no image
   // textures at all (confirmed against the original .blend — it never
@@ -77,10 +102,20 @@ export function SwimmingFish(): JSX.Element {
     const skin = getFishSkinTexture();
     scene.traverse((child) => {
       if (!(child instanceof THREE.Mesh)) return;
+
+      // SkeletonUtils.clone (like Object3D.clone) copies the hierarchy
+      // and geometry but not materials — every clone still points at the
+      // *same* Material objects from the cached glTF, so tinting one
+      // fish without cloning its material first would repaint every
+      // other fish sharing this model.
+      if (!Array.isArray(child.material)) {
+        child.material = child.material.clone();
+      }
       const material = child.material as THREE.MeshStandardMaterial;
+
       if (material?.name === "Wubby") {
         material.map = skin;
-        material.color.set("#ffffff");
+        material.color.set(color);
         material.needsUpdate = true;
       } else if (material?.name === "eyes.001" && !child.getObjectByName("SyntheticPupil")) {
         child.geometry.computeBoundingSphere();
@@ -121,7 +156,7 @@ export function SwimmingFish(): JSX.Element {
         child.add(pupil);
       }
     });
-  }, [scene]);
+  }, [scene, color]);
 
   useEffect(() => {
     const swim = actions["Swimming"];
@@ -135,8 +170,8 @@ export function SwimmingFish(): JSX.Element {
     const node = group.current;
     if (!node) return;
 
-    const t = clock.getElapsedTime() * 0.35;
-    const radius = BOWL_RADIUS * 0.55;
+    const t = clock.getElapsedTime() * 0.35 + orbitPhase;
+    const radius = BOWL_RADIUS * 0.55 * radiusScale;
     const x = Math.cos(t) * radius;
     const z = Math.sin(t) * radius * 0.8;
     const y = Math.sin(t * 1.7) * 0.15; // gentle rise/dive, not a flat orbit
