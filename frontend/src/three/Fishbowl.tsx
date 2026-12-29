@@ -1,5 +1,5 @@
 /**
- * A simple glass bowl + water fill.
+ * A glass bowl + water fill.
  *
  * Deliberately NOT using `transmission` on these materials (the
  * physically-based glass/refraction feature of meshPhysicalMaterial).
@@ -10,10 +10,14 @@
  * fish. Plain transparent materials (no transmission pass) render crisp
  * at the cost of true refraction, which this app doesn't need.
  *
- * Also deliberately not using HDRI environment maps (drei's
- * <Environment> presets fetch from a CDN at runtime) — this keeps the
- * scene fully self-contained, no external asset fetch beyond the fish
- * model we ship ourselves.
+ * Realism instead comes from meshPhysicalMaterial's non-transmission
+ * properties — clearcoat (a glossy top layer, like real glass) and ior
+ * (affects Fresnel reflectance at grazing angles) — plus a believable
+ * specular highlight/reflection, via the local procedural <Environment>
+ * set up in FishbowlScene (no HDRI/network fetch, just a baked synthetic
+ * room — see that file's comment), and two added details real bowls
+ * have that a plain sphere doesn't: a rolled glass rim at the opening,
+ * and a bright surface-tension highlight ring where the water meets air.
  */
 export function Fishbowl(): JSX.Element {
   return (
@@ -23,28 +27,69 @@ export function Fishbowl(): JSX.Element {
           (theta=0 is the +Y pole), leaving the top open. */}
       <mesh position={[0, -0.05, 0]}>
         <sphereGeometry args={[1.55, 48, 32, 0, Math.PI * 2, Math.PI * 0.32, Math.PI * 0.68]} />
-        <meshStandardMaterial
+        <meshPhysicalMaterial
           color="#5fc3ea"
-          roughness={0.15}
+          roughness={0.1}
           metalness={0}
+          clearcoat={1}
+          clearcoatRoughness={0.1}
+          ior={1.33}
+          reflectivity={0.4}
           transparent
-          opacity={0.35}
+          opacity={0.38}
           depthWrite={false}
           side={2}
+        />
+      </mesh>
+
+      {/* Water-line highlight — a thin bright ring at the water's surface,
+          standing in for the meniscus/surface-tension highlight real
+          water shows where it meets the glass. */}
+      <mesh position={[0, -0.05 + 1.55 * Math.cos(Math.PI * 0.32), 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[1.55 * Math.sin(Math.PI * 0.32), 0.006, 8, 48]} />
+        <meshStandardMaterial
+          color="#eaffff"
+          emissive="#eaffff"
+          emissiveIntensity={0.12}
+          roughness={0.2}
+          transparent
+          opacity={0.55}
         />
       </mesh>
 
       {/* Glass bowl shell */}
       <mesh position={[0, 0, 0]}>
         <sphereGeometry args={[1.6, 48, 32, 0, Math.PI * 2, Math.PI * 0.28, Math.PI * 0.72]} />
-        <meshStandardMaterial
+        <meshPhysicalMaterial
           color="#ffffff"
-          roughness={0.05}
+          roughness={0.03}
           metalness={0}
+          clearcoat={1}
+          clearcoatRoughness={0.05}
+          ior={1.5}
+          reflectivity={0.5}
           transparent
-          opacity={0.18}
+          opacity={0.2}
           depthWrite={false}
           side={2}
+        />
+      </mesh>
+
+      {/* Rolled glass rim at the opening — a real fishbowl's lip is
+          thicker/rounder than the thin shell, which reads as an
+          unfinished edge without it. */}
+      <mesh position={[0, 1.6 * Math.cos(Math.PI * 0.28), 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[1.6 * Math.sin(Math.PI * 0.28), 0.045, 16, 48]} />
+        <meshPhysicalMaterial
+          color="#ffffff"
+          roughness={0.04}
+          metalness={0}
+          clearcoat={1}
+          clearcoatRoughness={0.05}
+          ior={1.5}
+          reflectivity={0.5}
+          transparent
+          opacity={0.45}
         />
       </mesh>
 
