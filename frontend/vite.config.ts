@@ -12,8 +12,11 @@ export default defineConfig({
       provider: "v8",
       reporter: ["text", "lcov"],
       include: ["src/**/*.{ts,tsx}"],
-      // main.tsx is ReactDOM bootstrap — glue, not logic.
-      exclude: ["src/main.tsx", "src/vite-env.d.ts"],
+      // main.tsx is ReactDOM bootstrap — glue, not logic. src/three/**
+      // needs a real WebGL context (jsdom has none); it's verified by
+      // eye and by the full-integration (Playwright, real browser) tier,
+      // not meaningfully unit-testable here.
+      exclude: ["src/main.tsx", "src/vite-env.d.ts", "src/three/**"],
       // See backend/vitest.config.ts for the same rationale: modest and
       // honest at walking-skeleton stage, ratchet up as real UI lands.
       // `functions` is lower because createRoom()'s callback and the
