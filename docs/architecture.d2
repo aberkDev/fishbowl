@@ -1,0 +1,47 @@
+# Fishbowl architecture — boxes and labeled connections only, no cycles.
+
+TV / Host browser: {
+  shape: rectangle
+}
+
+Player phones: {
+  shape: rectangle
+}
+
+frontend: {
+  shape: rectangle
+  label: "frontend\n(React + TS, Vite)\n/host + /play routes"
+}
+
+backend: {
+  shape: rectangle
+  label: "backend\n(Fastify, TS)\nREST + WebSocket"
+}
+
+MongoDB: {
+  shape: cylinder
+}
+
+Google: {
+  shape: rectangle
+  label: "Google\n(OIDC IdP — host sign-in)"
+}
+
+Collector: {
+  shape: rectangle
+  label: "OTEL Collector"
+}
+
+GrafanaCloud: {
+  shape: rectangle
+  label: "Grafana Cloud\n(observability backend)"
+}
+
+"TV / Host browser" -> frontend: "loads /host"
+"Player phones" -> frontend: "loads /play"
+frontend -> backend: "REST (setup/results) + WebSocket (live play)"
+backend -> MongoDB: "reads/writes rooms, players, prompts, rounds, turns, events"
+frontend -> Google: "OIDC + PKCE sign-in (host only)"
+backend -> Google: "validates ID token against JWKS"
+backend -> Collector: "OTEL traces/metrics/logs"
+Collector -> GrafanaCloud: "export"

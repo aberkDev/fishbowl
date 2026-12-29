@@ -1,0 +1,74 @@
+# Fishbowl data model — ERD
+# Notation: ERD (relational/CRUD-shaped entity layer).
+# The `events` store is additive-only (append, never mutate) and is the
+# source of truth that `state` projections below are computed from.
+
+Room: {
+  shape: sql_table
+  roomId: string {constraint: primary_key}
+  joinCode: string
+  status: "lobby | active | complete"
+  currentRoundOrdinal: int
+  currentTurnId: string
+}
+
+Team: {
+  shape: sql_table
+  teamId: string {constraint: primary_key}
+  roomId: string {constraint: foreign_key}
+  name: string
+}
+
+Player: {
+  shape: sql_table
+  playerId: string {constraint: primary_key}
+  roomId: string {constraint: foreign_key}
+  teamId: string {constraint: foreign_key}
+  displayName: string
+}
+
+Prompt: {
+  shape: sql_table
+  promptId: string {constraint: primary_key}
+  roomId: string {constraint: foreign_key}
+  authorPlayerId: string {constraint: foreign_key}
+  text: string
+}
+
+Round: {
+  shape: sql_table
+  roundId: string {constraint: primary_key}
+  roomId: string {constraint: foreign_key}
+  ordinal: "1 | 2 | 3"
+  type: "taboo | charades | one-word"
+}
+
+Turn: {
+  shape: sql_table
+  turnId: string {constraint: primary_key}
+  roundId: string {constraint: foreign_key}
+  teamId: string {constraint: foreign_key}
+  clueGiverPlayerId: string {constraint: foreign_key}
+  startedAt: datetime
+  endedAt: datetime
+}
+
+Event: {
+  shape: sql_table
+  eventId: string {constraint: primary_key}
+  roomId: string {constraint: foreign_key}
+  type: "RoomCreated | PlayerJoined | RoundStarted | TurnStarted | PromptGuessed | PromptSkipped | TurnEnded | RoundEnded | GameEnded"
+  payload: json
+  occurredAt: datetime
+}
+
+Room -> Team: "has 2"
+Team -> Player: "has many"
+Room -> Prompt: "has many (pool reused every round)"
+Player -> Prompt: "authors"
+Room -> Round: "has 3, fixed sequence"
+Round -> Turn: "has many"
+Team -> Turn: "clue-giver's team"
+Player -> Turn: "is clue-giver for"
+Room -> Event: "append-only log (source of truth)"
+Event -> Room: "projected into current state"

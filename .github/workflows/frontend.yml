@@ -1,0 +1,70 @@
+name: frontend
+
+on:
+  push:
+    branches: [main]
+    paths: ["frontend/**", "shared/**", ".github/workflows/frontend.yml"]
+  pull_request:
+    paths: ["frontend/**", "shared/**", ".github/workflows/frontend.yml"]
+
+jobs:
+  build-test-scan:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm install
+      - run: npm run build
+      - run: npm run lint
+      - name: Unit + functional tests with coverage
+        run: npm test -- --coverage
+      - name: Static analysis / coverage gate
+        run: echo "PLACEHOLDER - enforce coverage threshold + SAST scan here"
+
+  push-image:
+    needs: build-test-scan
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -f frontend/Dockerfile -t "$IMAGE" .
+        env:
+          # PLACEHOLDER: replace with the real container registry URL
+          IMAGE: PLACEHOLDER_REGISTRY/fishbowl-frontend:${{ github.sha }}
+      - name: Push image
+        run: echo "PLACEHOLDER - authenticate to registry and docker push $IMAGE"
+
+  deploy-dev:
+    needs: push-image
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - run: echo "PLACEHOLDER - deploy to Cloud Run (DEV), service name/project ID TBD"
+
+  integration-tests:
+    needs: deploy-dev
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "PLACEHOLDER - run Playwright user-journey suite (/host + /play) against DEV"
+
+  deploy-qa:
+    needs: integration-tests
+    runs-on: ubuntu-latest
+    environment: qa
+    steps:
+      - run: echo "PLACEHOLDER - promote DEV image to QA (manual approval gate via GitHub environment protection rules)"
+
+  deploy-prod:
+    needs: deploy-qa
+    runs-on: ubuntu-latest
+    environment: prod
+    steps:
+      - run: echo "PLACEHOLDER - progressive rollout to PROD on Cloud Run"
