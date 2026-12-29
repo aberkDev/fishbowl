@@ -1,8 +1,10 @@
-import { Suspense } from "react";
+import { Suspense, useState } from "react";
 import { Canvas } from "@react-three/fiber";
-import { Environment, OrbitControls } from "@react-three/drei";
+import { Environment } from "@react-three/drei";
+import { CameraIntro } from "./CameraIntro";
 import { Fishbowl } from "./Fishbowl";
 import { LivingRoom } from "./LivingRoom";
+import { CENTERPIECE_Z } from "./sceneLayout";
 import { SwimmingFish } from "./SwimmingFish";
 import styles from "./FishbowlScene.module.css";
 
@@ -15,13 +17,32 @@ import styles from "./FishbowlScene.module.css";
  * fetches beyond the model we ship), and deliberately not unit-tested
  * here — see vite.config.ts's coverage exclude comment for why (no real
  * WebGL context in jsdom).
+ *
+ * Opens on a pulled-back view of the whole room (establishing scale —
+ * table, sofa, armchair, lamp, plant), then eases into the close-up
+ * bowl-framing shot after a few seconds (see CameraIntro) and holds
+ * there — this is a fixed TV backdrop, not something a viewer drags
+ * around, so there's no OrbitControls/auto-rotate after the intro.
  */
 export function FishbowlScene(): JSX.Element {
+  const [introDone, setIntroDone] = useState(false);
+
   return (
     <div className={styles.fullscreen}>
-      <Canvas camera={{ position: [0.5, 1.4, 6.8], fov: 50 }} dpr={[1, 2]}>
+      {/* near/far and logarithmicDepthBuffer: the room is much larger in
+          scale than the original close-up-only bowl scene, and the
+          default camera far plane (1000) spread the depth buffer's
+          precision thin enough across that range to z-fight/flicker on
+          the furniture, especially during the wide establishing shot.
+          Tightening far to what the room actually needs, plus a
+          logarithmic depth buffer, fixes it without touching geometry. */}
+      <Canvas
+        camera={{ position: [30, 19, 64], fov: 58, near: 0.1, far: 180 }}
+        gl={{ logarithmicDepthBuffer: true }}
+        dpr={[1, 2]}
+      >
         <color attach="background" args={["#cdbd99"]} />
-        <fog attach="fog" args={["#cdbd99", 9, 18]} />
+        <fog attach="fog" args={["#cdbd99", 30, 95]} />
         <ambientLight intensity={0.9} />
         <directionalLight position={[3, 6, 3]} intensity={2.2} color="#fff4e0" />
         <directionalLight position={[-4, 3, -2]} intensity={0.6} color="#dce8ff" />
@@ -43,24 +64,23 @@ export function FishbowlScene(): JSX.Element {
         </Environment>
         <Suspense fallback={null}>
           <LivingRoom />
-          <Fishbowl />
-          {/* Three instances of the same rigged model, spread evenly
-              around the shared circular swim path (2π/3 apart) so they
-              never swim on top of each other, with slightly different
-              radius/size for visual variety. */}
-          <SwimmingFish color="#2f6fd1" orbitPhase={0} radiusScale={0.85} sizeScale={0.9} />
-          <SwimmingFish color="#9b4fd1" orbitPhase={(Math.PI * 2) / 3} radiusScale={1} sizeScale={1} />
-          <SwimmingFish color="#ff8c1a" orbitPhase={(Math.PI * 4) / 3} radiusScale={1.1} sizeScale={0.85} />
+          {/* Sits on the same side table the rug is centered under —
+              LivingRoom positions the table at this same Z offset. The
+              small Y lift keeps the bowl's sand-base disc from sitting
+              exactly coplanar with the tabletop surface underneath it,
+              which otherwise z-fights/flickers. */}
+          <group position={[0, 0.04, CENTERPIECE_Z]}>
+            <Fishbowl />
+            {/* Three instances of the same rigged model, spread evenly
+                around the shared circular swim path (2π/3 apart) so they
+                never swim on top of each other, with slightly different
+                radius/size for visual variety. */}
+            <SwimmingFish color="#2f6fd1" orbitPhase={0} radiusScale={0.85} sizeScale={0.9} />
+            <SwimmingFish color="#9b4fd1" orbitPhase={(Math.PI * 2) / 3} radiusScale={1} sizeScale={1} />
+            <SwimmingFish color="#ff8c1a" orbitPhase={(Math.PI * 4) / 3} radiusScale={1.1} sizeScale={0.85} />
+          </group>
+          {!introDone && <CameraIntro onDone={() => setIntroDone(true)} />}
         </Suspense>
-        <OrbitControls
-          target={[0, -0.6, 0]}
-          enablePan={false}
-          enableZoom={false}
-          minPolarAngle={Math.PI / 3}
-          maxPolarAngle={Math.PI / 2.1}
-          autoRotate
-          autoRotateSpeed={0.4}
-        />
       </Canvas>
     </div>
   );

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { useAnimations, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.js";
@@ -33,6 +33,7 @@ export function SwimmingFish({
 }: SwimmingFishProps): JSX.Element {
   const group = useRef<THREE.Group>(null);
   const { scene: sourceScene, animations } = useGLTF(MODEL_URL);
+  const { scene: rootScene } = useThree();
 
   // useGLTF caches and returns the *same* scene/skeleton instance on every
   // call for this URL — rendering it directly from more than one
@@ -76,17 +77,16 @@ export function SwimmingFish({
     const root = group.current;
     if (!root) return;
 
-    // Update from the *true* top of this subtree, not from `scene` itself.
-    // `scene` (the glTF's own root) has a parent — this wrapping <group>,
-    // which applies the model's normalizing `scale`. Object3D.updateMatrixWorld
-    // uses its parent's matrixWorld as-is rather than recomputing it, and at
-    // this point (a useEffect firing right after mount, before R3F's own
-    // first render pass) the wrapping group's matrixWorld may still be its
-    // stale initial identity. Calling updateMatrixWorld(true) from `scene`
-    // instead of from here silently computed every eye position in an
-    // unscaled frame, which is what actually broke the pupil placement —
-    // not the mirrored-rig math that was fixed (and now removed) before.
-    root.updateMatrixWorld(true);
+    // Update from the *actual* scene root, not from `root` (this fish's own
+    // wrapping group). Object3D.updateMatrixWorld uses its parent's
+    // matrixWorld as-is rather than recomputing it first, so forcing it
+    // from here only helps if every ancestor ABOVE `root` already has a
+    // fresh matrixWorld too — not guaranteed the moment this effect fires,
+    // and not something this component can see or control (FishbowlScene
+    // wraps every fish in its own positioning groups). Forcing it from the
+    // true top of the tree sidesteps that regardless of how this component
+    // happens to be nested.
+    rootScene.updateMatrixWorld(true);
 
     // Reference point for "outward": the body mesh's own world position.
     // The vector from there to each eye approximates the direction that
@@ -156,7 +156,7 @@ export function SwimmingFish({
         child.add(pupil);
       }
     });
-  }, [scene, color]);
+  }, [scene, color, rootScene]);
 
   useEffect(() => {
     const swim = actions["Swimming"];
@@ -186,7 +186,13 @@ export function SwimmingFish({
 
   return (
     <group ref={group} scale={scale}>
-      <primitive object={scene} />
+      {/* lookAt (in the orbit useFrame above) points this outer group's
+          local -Z at the next path point. The model itself was authored
+          facing local +Z, not -Z, so without this fixed 180° flip the
+          fish swims tail-first. */}
+      <group rotation={[0, Math.PI, 0]}>
+        <primitive object={scene} />
+      </group>
     </group>
   );
 }
