@@ -26,7 +26,8 @@ whenever a message type changes.
 | `turn-ended` | Broadcast when a turn ends (buzzer, or last prompt in the round resolved). **NOT_IMPLEMENTED.** |
 | `round-ended` | Broadcast when all prompts have been exhausted for the active round. **NOT_IMPLEMENTED.** |
 | `game-ended` | Broadcast after round 3 ends. **NOT_IMPLEMENTED.** |
-| `error` | Any rejected action (e.g. a non-host sending a host-only action, or joining a room that doesn't exist), sent only to the offending client. |
+| `room-cancelled` | Broadcast to every client in the room the moment the host cancels it, then every connected socket is dropped from the room's registry — see below. |
+| `error` | Any rejected action (e.g. a non-host sending a host-only action, or joining a room that doesn't exist), sent only to the offending client. Also sent immediately on connect (before any message is sent) if the room doesn't exist or was cancelled, so a reconnecting client can tell that apart from "still a real room" without guessing from a timeout. |
 
 `join-room`/`join-team`/`joined`/`room-state` are real and implemented (lobby only — teams are
 self-picked labels at this stage, not yet wired to actual gameplay). Everything marked
@@ -37,3 +38,10 @@ Prompt submission (`POST /rooms/:roomId/prompts`, up to `PROMPTS_PER_PLAYER` (3)
 past the limit) is a REST endpoint, not a socket message — see `backend/src/routes/prompts.ts` —
 but a successful submission calls the same `broadcastRoomState` used by `join-room`/`join-team`,
 so every connected client's roster (and each player's `promptCount`) updates live without polling.
+
+Cancelling a room (`POST /rooms/:roomId/cancel`, host-only) is likewise a REST endpoint, not a
+socket message — see `backend/src/routes/rooms.ts` — but triggers `broadcastRoomCancelled`, which
+sends `room-cancelled` to every client currently in the room and then empties that room's socket
+registry. The room itself is marked `cancelled` in Mongo rather than deleted (the event log keeps
+a real end to the story), so it stops resolving by join code and a later `getRoomState`/connect
+for that `roomId` behaves exactly like a room that never existed.

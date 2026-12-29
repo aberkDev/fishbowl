@@ -80,3 +80,57 @@ describe("POST /rooms", () => {
     await app.close();
   });
 });
+
+describe("POST /rooms/:roomId/cancel", () => {
+  let container: StartedMongoDBContainer;
+  const originalFlags = process.env.FEATURE_FLAGS_ENABLED;
+
+  beforeAll(async () => {
+    container = await new MongoDBContainer("mongo:7").start();
+    await connectMongo(`${container.getConnectionString()}?directConnection=true`);
+  }, 60_000);
+
+  afterAll(async () => {
+    await disconnectMongo();
+    await container.stop();
+  });
+
+  afterEach(() => {
+    process.env.FEATURE_FLAGS_ENABLED = originalFlags;
+  });
+
+  it("rejects cancelling with no host bearer token", async () => {
+    process.env.FEATURE_FLAGS_ENABLED = "auth-disabled";
+    const app = await buildApp();
+    const created = await app.inject({ method: "POST", url: "/rooms", payload: { hostDisplayName: "Grandma" } });
+    const { roomId } = created.json();
+
+    delete process.env.FEATURE_FLAGS_ENABLED;
+    const response = await app.inject({ method: "POST", url: `/rooms/${roomId}/cancel` });
+    expect(response.statusCode).toBe(401);
+    await app.close();
+  });
+
+  it("cancels a room, after which it's no longer resolvable by join code", async () => {
+    process.env.FEATURE_FLAGS_ENABLED = "auth-disabled";
+    const app = await buildApp();
+    const created = await app.inject({ method: "POST", url: "/rooms", payload: { hostDisplayName: "Grandma" } });
+    const { roomId, joinCode } = created.json();
+
+    const cancelled = await app.inject({ method: "POST", url: `/rooms/${roomId}/cancel` });
+    expect(cancelled.statusCode).toBe(200);
+    expect(cancelled.json()).toEqual({ cancelled: true });
+
+    const resolved = await app.inject({ method: "GET", url: `/rooms/by-code/${joinCode}` });
+    expect(resolved.statusCode).toBe(404);
+    await app.close();
+  });
+
+  it("404s cancelling a room that doesn't exist", async () => {
+    process.env.FEATURE_FLAGS_ENABLED = "auth-disabled";
+    const app = await buildApp();
+    const response = await app.inject({ method: "POST", url: "/rooms/no-such-room/cancel" });
+    expect(response.statusCode).toBe(404);
+    await app.close();
+  });
+});

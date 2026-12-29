@@ -40,12 +40,23 @@ export async function createRoom(hostDisplayName: string): Promise<CreatedRoom> 
 }
 
 export async function findRoomByJoinCode(joinCode: string): Promise<{ roomId: RoomId } | null> {
-  const room = await collections.rooms().findOne({ joinCode: joinCode.toUpperCase() });
+  const room = await collections.rooms().findOne({ joinCode: joinCode.toUpperCase(), status: { $ne: "cancelled" } });
   return room ? { roomId: room.roomId as RoomId } : null;
 }
 
 async function roomExists(roomId: RoomId): Promise<boolean> {
-  return (await collections.rooms().findOne({ roomId })) !== null;
+  return (await collections.rooms().findOne({ roomId, status: { $ne: "cancelled" } })) !== null;
+}
+
+/** Host-only. Marks the room cancelled rather than deleting it, so the append-only event log still has a real end to the story. */
+export async function cancelRoom(roomId: RoomId): Promise<boolean> {
+  const result = await collections
+    .rooms()
+    .updateOne({ roomId, status: { $ne: "cancelled" } }, { $set: { status: "cancelled" } });
+  if (result.matchedCount === 0) return false;
+
+  await appendEvent(roomId, "room-cancelled", {});
+  return true;
 }
 
 export async function addPlayer(roomId: RoomId, displayName: string): Promise<string | null> {
@@ -72,7 +83,7 @@ export async function setPlayerTeam(roomId: RoomId, playerId: string, teamId: Te
 }
 
 export async function getRoomState(roomId: RoomId): Promise<RoomStateProjection | null> {
-  const room = await collections.rooms().findOne({ roomId });
+  const room = await collections.rooms().findOne({ roomId, status: { $ne: "cancelled" } });
   if (!room) return null;
 
   const players = await collections.players().find({ roomId }).sort({ joinedAt: 1 }).toArray();
@@ -105,6 +116,7 @@ export type SubmitPromptResult =
 
 /** Players submit exactly PROMPTS_PER_PLAYER (3) prompts each — further submissions are rejected, not silently accepted. */
 export async function submitPrompt(roomId: RoomId, playerId: string, text: string): Promise<SubmitPromptResult> {
+  if (!(await roomExists(roomId))) return { ok: false, reason: "no-such-player" };
   const player = await collections.players().findOne({ playerId, roomId });
   if (!player) return { ok: false, reason: "no-such-player" };
 

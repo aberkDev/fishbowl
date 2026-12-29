@@ -97,9 +97,13 @@ describe("WS /ws/rooms/:roomId", () => {
     socket.close();
   });
 
-  it("errors joining a room that doesn't exist", async () => {
+  it("errors immediately on connect for a room that doesn't exist, and again on an explicit join", async () => {
     const socket = connect("no-such-room");
     await new Promise((resolve) => socket.once("open", resolve));
+
+    const onConnectError = await nextMessage(socket);
+    expect(onConnectError).toEqual({ type: "error", message: "no such room" });
+
     socket.send(JSON.stringify({ type: "join-room", roomId: "no-such-room", displayName: "Aunt Carol" }));
 
     const reply = await nextMessage(socket);
@@ -173,6 +177,23 @@ describe("WS /ws/rooms/:roomId", () => {
       });
     }
 
+    socket.close();
+  });
+
+  it("broadcasts room-cancelled to every socket when the host cancels, via the REST endpoint", async () => {
+    const { roomId } = await createRoom("Host");
+    const socket = connect(roomId);
+    await new Promise((resolve) => socket.once("open", resolve));
+    await expectInitialSnapshot(socket, roomId, 0);
+
+    const originalFlags = process.env.FEATURE_FLAGS_ENABLED;
+    process.env.FEATURE_FLAGS_ENABLED = "auth-disabled";
+    const response = await app.inject({ method: "POST", url: `/rooms/${roomId}/cancel` });
+    process.env.FEATURE_FLAGS_ENABLED = originalFlags;
+    expect(response.statusCode).toBe(200);
+
+    const cancelled = await nextMessage(socket);
+    expect(cancelled).toEqual({ type: "room-cancelled", roomId });
     socket.close();
   });
 

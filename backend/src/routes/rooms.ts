@@ -1,13 +1,16 @@
 import type { FastifyInstance } from "fastify";
 import {
+  cancelRoomResponseSchema,
   createRoomBodySchema,
   createRoomResponseSchema,
   errorResponseSchema,
   joinCodeParamsSchema,
   roomByCodeResponseSchema,
+  roomIdParamsSchema,
 } from "../schemas/rooms.js";
 import { requireHostAuth } from "../auth/googleAuth.js";
-import { createRoom, findRoomByJoinCode } from "../rooms/roomService.js";
+import { cancelRoom, createRoom, findRoomByJoinCode } from "../rooms/roomService.js";
+import { broadcastRoomCancelled } from "../ws/gameSocket.js";
 
 /**
  * Room lifecycle REST endpoints. Creating/ending a room is host-only
@@ -63,6 +66,37 @@ export async function roomRoutes(app: FastifyInstance): Promise<void> {
         return;
       }
       reply.send(room);
+    },
+  );
+
+  app.post(
+    "/rooms/:roomId/cancel",
+    {
+      schema: {
+        description: "Cancel a room (host-only) — kicks every connected client out immediately.",
+        tags: ["rooms"],
+        params: roomIdParamsSchema,
+        response: {
+          200: cancelRoomResponseSchema,
+          401: errorResponseSchema,
+          404: errorResponseSchema,
+        },
+        security: [{ googleIdToken: [] }],
+      },
+    },
+    async (request, reply) => {
+      const host = await requireHostAuth(request, reply);
+      if (!host) return; // requireHostAuth already sent the 401
+
+      const { roomId } = request.params as { roomId: string };
+      const cancelled = await cancelRoom(roomId);
+      if (!cancelled) {
+        reply.code(404).send({ error: "no such room" });
+        return;
+      }
+
+      broadcastRoomCancelled(roomId);
+      reply.send({ cancelled: true });
     },
   );
 

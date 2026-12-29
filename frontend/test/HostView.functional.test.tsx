@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { HostView } from "../src/routes/HostView";
 import { useFishbowlStore } from "../src/state/store";
+import { cancelRoom } from "../src/api/client";
 
 // The 3D backdrop needs a real WebGL context — stubbed here for the same
 // reason as other components; see src/three/** coverage exclude notes.
@@ -13,6 +14,7 @@ vi.mock("../src/three/FishbowlScene", () => ({
 
 vi.mock("../src/api/client", () => ({
   createRoom: vi.fn(async () => ({ roomId: "room-1", joinCode: "ABCD" })),
+  cancelRoom: vi.fn(async () => undefined),
 }));
 
 // connectToRoom opens a real WebSocket — not available/needed for this
@@ -48,6 +50,21 @@ describe("HostView", () => {
 
     await waitFor(() => expect(screen.getByTestId("join-code")).toHaveTextContent("ABCD"));
     expect(screen.getByTestId("roster")).toBeInTheDocument();
+  });
+
+  it("cancels the game and returns to the title screen", async () => {
+    render(
+      <MemoryRouter>
+        <HostView />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByTestId("start-button"));
+    await waitFor(() => expect(screen.getByTestId("cancel-game-button")).toBeInTheDocument());
+
+    await userEvent.click(screen.getByTestId("cancel-game-button"));
+
+    await waitFor(() => expect(cancelRoom).toHaveBeenCalledWith("room-1"));
+    await waitFor(() => expect(screen.getByTestId("start-button")).toBeInTheDocument());
   });
 
   it("includes a manual switch-to-player link", () => {

@@ -38,6 +38,17 @@ export async function resolveJoinCode(joinCode: string): Promise<{ roomId: strin
   return response.json();
 }
 
+/** Host-only, same auth stance as createRoom — no token required while "auth-disabled" is on. */
+export async function cancelRoom(roomId: string, hostIdToken?: string): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/rooms/${encodeURIComponent(roomId)}/cancel`, {
+    method: "POST",
+    headers: {
+      ...(hostIdToken ? { Authorization: `Bearer ${hostIdToken}` } : {}),
+    },
+  });
+  if (!response.ok) throw new Error(`POST /rooms/:roomId/cancel failed: ${response.status}`);
+}
+
 export type SubmitPromptResult =
   | { ok: true; promptId: string }
   | { ok: false; reason: "no-such-player" | "limit-reached" | "unknown" };

@@ -163,6 +163,28 @@
   font-size: 0.85em;
 }
 
+.cancelButton {
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 600;
+  margin-top: 2rem;
+  padding: 0.5rem 1.5rem;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 999px;
+  color: #ffe0da;
+  background: rgba(163, 41, 26, 0.45);
+  cursor: pointer;
+}
+
+.cancelButton:hover:not(:disabled) {
+  background: rgba(163, 41, 26, 0.65);
+}
+
+.cancelButton:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
 .switchLink {
   position: fixed;
   bottom: 1rem;

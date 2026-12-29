@@ -12,7 +12,7 @@ import styles from "./PlayView.module.css";
  * onto Team 1 or Team 2 once they're in the lobby.
  */
 export function PlayView(): JSX.Element {
-  const { roomId, playerId, players, setRoom, setPlayerId, applyRoomState } = useFishbowlStore();
+  const { roomId, playerId, players, setRoom, setPlayerId, applyRoomState, leaveRoom } = useFishbowlStore();
   const [codeInput, setCodeInput] = useState("");
   const [nameInput, setNameInput] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -42,7 +42,12 @@ export function PlayView(): JSX.Element {
       const socket = connectToRoom(resolved.roomId, (message) => {
         if (message.type === "joined") setPlayerId(message.playerId);
         else if (message.type === "room-state") applyRoomState(message.state);
-        else if (message.type === "error") setError(message.message);
+        else if (message.type === "room-cancelled") {
+          socket.close();
+          socketRef.current = null;
+          leaveRoom();
+          setError("The host cancelled this game.");
+        } else if (message.type === "error") setError(message.message);
       });
       socketRef.current = socket;
       socket.addEventListener(

@@ -29,10 +29,15 @@ export async function gameSocketRoutes(app: FastifyInstance): Promise<void> {
     // join-room (it isn't a player and shouldn't show up in the roster).
     // If the room already exists, it gets the current roster immediately
     // rather than waiting for the next change.
+    // A missing/cancelled room gets an explicit error right away — this is
+    // what lets a reconnecting client (e.g. a phone restoring a session
+    // after a refresh) tell "still a real room" apart from "gone" without
+    // guessing from a timeout.
     joinRoom(roomId, socket);
     getRoomState(roomId)
       .then((state) => {
         if (state) send(socket, { type: "room-state", roomId, state });
+        else send(socket, { type: "error", message: "no such room" });
       })
       .catch((err) => app.log.error(err));
 
@@ -107,6 +112,17 @@ export async function broadcastRoomState(roomId: string): Promise<void> {
   for (const socket of sockets) {
     send(socket, { type: "room-state", roomId, state });
   }
+}
+
+/** The host cancelling a room kicks every connected client out at once, then drops the registry entry — nobody should linger in a cancelled room. */
+export function broadcastRoomCancelled(roomId: string): void {
+  const sockets = roomSockets.get(roomId);
+  if (!sockets) return;
+
+  for (const socket of sockets) {
+    send(socket, { type: "room-cancelled", roomId });
+  }
+  roomSockets.delete(roomId);
 }
 
 function send(socket: Socket, message: ServerToClientMessage): void {

@@ -59,6 +59,13 @@ export const submitPromptResponseSchema = {
   },
 } as const;
 
+export const cancelRoomResponseSchema = {
+  type: "object",
+  properties: {
+    cancelled: { type: "boolean" },
+  },
+} as const;
+
 export const errorResponseSchema = {
   type: "object",
   properties: {

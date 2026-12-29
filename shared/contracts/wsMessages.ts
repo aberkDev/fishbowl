@@ -59,4 +59,5 @@ export type ServerToClientMessage =
   | { type: "turn-ended"; roomId: RoomId; turnId: string }
   | { type: "round-ended"; roomId: RoomId; round: RoundOrdinal }
   | { type: "game-ended"; roomId: RoomId }
+  | { type: "room-cancelled"; roomId: RoomId }
   | { type: "error"; message: string };

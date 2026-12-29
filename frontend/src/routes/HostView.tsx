@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { createRoom } from "../api/client";
+import { cancelRoom, createRoom } from "../api/client";
 import { connectToRoom } from "../ws/socket";
 import { useFishbowlStore } from "../state/store";
 import { FishHostDirector } from "../host/FishHostDirector";
@@ -27,9 +27,10 @@ const FishbowlScene = lazy(() =>
  * backend accepts while that flag is on.
  */
 export function HostView(): JSX.Element {
-  const { roomId, joinCode, players, setRoom, applyRoomState } = useFishbowlStore();
+  const { roomId, joinCode, players, setRoom, applyRoomState, leaveRoom } = useFishbowlStore();
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);
 
   useEffect(() => {
@@ -50,6 +51,22 @@ export function HostView(): JSX.Element {
     } finally {
       setStarting(false);
     }
+  }
+
+  async function onCancel(): Promise<void> {
+    if (!roomId) return;
+    setCancelling(true);
+    try {
+      await cancelRoom(roomId);
+    } catch (err) {
+      setError(`Could not cancel the game: ${String(err)}`);
+      return;
+    } finally {
+      setCancelling(false);
+    }
+    socketRef.current?.close();
+    socketRef.current = null;
+    leaveRoom();
   }
 
   const byTeam = (teamId: TeamId | null): PlayerProjection[] => players.filter((p) => p.teamId === teamId);
@@ -90,6 +107,14 @@ export function HostView(): JSX.Element {
             <TeamColumn label="Team 2" players={byTeam("team-2")} />
             <TeamColumn label="Unassigned" players={byTeam(null)} />
           </div>
+          <button className={styles.cancelButton} onClick={onCancel} disabled={cancelling} data-testid="cancel-game-button">
+            {cancelling ? "Cancelling…" : "Cancel game"}
+          </button>
+          {error && (
+            <p className={styles.result} data-testid="host-error">
+              {error}
+            </p>
+          )}
         </main>
       )}
 
