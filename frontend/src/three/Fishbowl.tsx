@@ -1,8 +1,19 @@
 /**
- * A simple glass bowl + water fill. Deliberately not using HDRI
- * environment maps (drei's <Environment> presets fetch from a CDN at
- * runtime) — this keeps the scene fully self-contained, no external
- * asset fetch beyond the fish model we ship ourselves.
+ * A simple glass bowl + water fill.
+ *
+ * Deliberately NOT using `transmission` on these materials (the
+ * physically-based glass/refraction feature of meshPhysicalMaterial).
+ * Three.js renders transmission by re-rendering the scene behind the
+ * surface into a blurred offscreen buffer each frame — with two stacked
+ * transmissive surfaces (water + glass) both sampling the fish behind
+ * them, this produced a genuinely blurry, double-ghosted look around the
+ * fish. Plain transparent materials (no transmission pass) render crisp
+ * at the cost of true refraction, which this app doesn't need.
+ *
+ * Also deliberately not using HDRI environment maps (drei's
+ * <Environment> presets fetch from a CDN at runtime) — this keeps the
+ * scene fully self-contained, no external asset fetch beyond the fish
+ * model we ship ourselves.
  */
 export function Fishbowl(): JSX.Element {
   return (
@@ -12,14 +23,13 @@ export function Fishbowl(): JSX.Element {
           (theta=0 is the +Y pole), leaving the top open. */}
       <mesh position={[0, -0.05, 0]}>
         <sphereGeometry args={[1.55, 48, 32, 0, Math.PI * 2, Math.PI * 0.32, Math.PI * 0.68]} />
-        <meshPhysicalMaterial
-          color="#bdeeff"
-          transmission={0.9}
-          roughness={0.05}
-          thickness={0.6}
-          ior={1.33}
+        <meshStandardMaterial
+          color="#5fc3ea"
+          roughness={0.15}
+          metalness={0}
           transparent
-          opacity={0.3}
+          opacity={0.35}
+          depthWrite={false}
           side={2}
         />
       </mesh>
@@ -27,14 +37,13 @@ export function Fishbowl(): JSX.Element {
       {/* Glass bowl shell */}
       <mesh position={[0, 0, 0]}>
         <sphereGeometry args={[1.6, 48, 32, 0, Math.PI * 2, Math.PI * 0.28, Math.PI * 0.72]} />
-        <meshPhysicalMaterial
+        <meshStandardMaterial
           color="#ffffff"
-          transmission={0.95}
-          roughness={0.02}
-          thickness={0.3}
-          ior={1.45}
+          roughness={0.05}
+          metalness={0}
           transparent
-          opacity={0.25}
+          opacity={0.18}
+          depthWrite={false}
           side={2}
         />
       </mesh>
