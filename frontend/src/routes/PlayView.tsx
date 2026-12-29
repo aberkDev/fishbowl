@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { Link } from "react-router-dom";
 import { fetchHello } from "../api/client";
 import { useFishbowlStore } from "../state/store";
 import styles from "./PlayView.module.css";
@@ -20,6 +21,9 @@ export function PlayView(): JSX.Element {
     <main className={styles.container}>
       <h1>fishbowl</h1>
       <p data-testid="hello-message">{helloMessage ?? "Loading..."}</p>
+      <Link to="/host" className={styles.switchLink}>
+        Hosting on this screen instead? Switch to host view
+      </Link>
     </main>
   );
 }

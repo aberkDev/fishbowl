@@ -5,3 +5,10 @@
   padding: 1rem;
   text-align: center;
 }
+
+.switchLink {
+  display: inline-block;
+  margin-top: 2rem;
+  color: #555;
+  font-size: 0.85rem;
+}
