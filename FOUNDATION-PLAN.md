@@ -1,6 +1,8 @@
 # Foundation Plan — fishbowl
 
-Status: **DRAFT — pending explicit confirmation before any scaffolding, `git init`, or cloud/IdP setup.**
+Status: **CONFIRMED and scaffolded.** `git init` done locally. GitHub remote creation, Google Cloud
+OAuth client, and Grafana Cloud account are still outstanding and need the user directly — see
+section 11.
 
 ## 1. Goal, audience, platform
 
@@ -73,13 +75,31 @@ The user asked to skip feature flagging entirely; per the fixed convention, the 
 
 **GitHub Issues + a GitHub Project board**, in the same repo. Every PR links to the issue it implements, starting with the walking-skeleton PR.
 
-## 11. What's still pending after this plan is confirmed
+## 11. Status
 
-- Explicit go-ahead to run `git init` in this directory and create the GitHub repo.
-- A Google Cloud project / OAuth client to be created for "Sign in with Google" (needs the user's Google account access — will ask before creating).
-- A Grafana Cloud free-tier account/stack for observability (will ask before creating).
-- Confirmation on the data model's event-log assumption (section 5).
-- Any objection to the CSS Modules / Zustand defaults (section 2).
+Plan confirmed. Phase 4 scaffolding is done and verified locally (real `npm install`/build/lint/test
+runs, a real server boot smoke test, real D2 compiles) — see `C:\Users\andyb\Documents\workspace\fishbowl`
+for the monorepo, committed to a local git repo (branch `main`). Resolved during scaffolding:
 
----
-Once confirmed, Phase 4 scaffolding begins: monorepo layout, `NOT_IMPLEMENTED` stub endpoints wired to Fastify swagger docs, Dockerfiles, the D2 data-model and architecture diagrams, one GitHub Actions workflow per component (build → static analysis/coverage gate → push to registry → deploy → DEV → integration tests → QA → PROD), and the Hello World walking skeleton proving auth, observability, feature flag gating, and CI/CD end to end in DEV and PROD.
+- **Data model (section 5): final.** Event-log design kept as built (append-only `events` collection
+  + projections) — confirmed, not revisiting.
+- **Deploy target: Cloud Run on GCP** — confirmed, wired into both `.github/workflows/*.yml`.
+- **CSS Modules / Zustand** (section 2) — no objection raised; in active use, builds and tests pass.
+
+Still genuinely blocked on the user's own accounts/credentials (cannot be done by the agent):
+
+- **GitHub remote.** `gh` is installed but not authenticated. Needs the user to run `gh auth login`
+  (interactive) themselves. The agent will ask again, specifically, before running `gh repo create`
+  or pushing — that step doesn't happen just because other work continues.
+- **Google Cloud OAuth client** for "Sign in with Google" — needs the user's Google account access
+  in Google Cloud Console. `GOOGLE_OAUTH_CLIENT_ID` / `VITE_GOOGLE_CLIENT_ID` are marked
+  `PLACEHOLDER_...` in both `.env.example` files until this exists.
+- **Grafana Cloud free-tier account** for observability — needs the user's signup.
+  `OTEL_EXPORTER_OTLP_ENDPOINT` points at `localhost` until this exists.
+
+Everything else — REST/WebSocket contract, self-hosted Swagger docs, host-auth gating (proven to
+return 401 without a token), the feature-flag seam (proven to gate `/hello`'s response), all three
+test tiers (unit, functional incl. real Testcontainers Mongo and a real `ws` client, plus the
+CI-wired coverage gate), Dockerfiles, and the D2 diagrams — is built and proven at Hello World scale.
+What's left before Phase 5 can be *fully* proven in DEV/PROD is exactly the three items above, plus
+actually running the CI/CD pipeline once a GitHub remote exists.
