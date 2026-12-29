@@ -10,7 +10,7 @@
     "start": "node dist/backend/src/server.js",
     "test": "vitest run",
     "test:watch": "vitest",
-    "lint": "eslint src test --ext .ts"
+    "lint": "eslint src test"
   },
   "dependencies": {
     "@fastify/swagger": "^8.14.0",
@@ -29,11 +29,14 @@
     "pino": "^9.3.2"
   },
   "devDependencies": {
+    "@eslint/js": "^9.8.0",
     "@testcontainers/mongodb": "^10.13.0",
     "@types/node": "^20.14.12",
     "@types/ws": "^8.5.11",
+    "eslint": "^9.8.0",
     "tsx": "^4.16.2",
     "typescript": "^5.5.4",
+    "typescript-eslint": "^8.0.0",
     "vitest": "^2.0.5",
     "ws": "^8.18.0"
   }

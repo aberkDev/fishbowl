@@ -1,4 +1,4 @@
-import { describe, expect, it, afterEach, afterAll } from "vitest";
+import { describe, expect, it, afterEach } from "vitest";
 import { buildApp } from "../../src/app.js";
 
 /**
