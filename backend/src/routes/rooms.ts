@@ -3,14 +3,19 @@ import {
   createRoomBodySchema,
   createRoomResponseSchema,
   errorResponseSchema,
+  joinCodeParamsSchema,
+  roomByCodeResponseSchema,
 } from "../schemas/rooms.js";
 import { requireHostAuth } from "../auth/googleAuth.js";
+import { createRoom, findRoomByJoinCode } from "../rooms/roomService.js";
 
 /**
- * Room lifecycle REST endpoints. Every handler starts as NOT_IMPLEMENTED —
- * contract first, logic later. Creating/ending a room is host-only
- * (verified Google ID token); joining is open to anyone with a join code
- * and happens over the WebSocket channel (see ws/gameSocket.ts), not here.
+ * Room lifecycle REST endpoints. Creating/ending a room is host-only
+ * (verified Google ID token, or the "auth-disabled" flag stub — see
+ * auth/googleAuth.ts); joining the lobby itself happens over the
+ * WebSocket channel (see ws/gameSocket.ts), not here — this route only
+ * resolves the human-typed join code to the roomId a phone needs to open
+ * that socket.
  */
 export async function roomRoutes(app: FastifyInstance): Promise<void> {
   app.post(
@@ -23,7 +28,6 @@ export async function roomRoutes(app: FastifyInstance): Promise<void> {
         response: {
           201: createRoomResponseSchema,
           401: errorResponseSchema,
-          501: errorResponseSchema,
         },
         security: [{ googleIdToken: [] }],
       },
@@ -32,7 +36,33 @@ export async function roomRoutes(app: FastifyInstance): Promise<void> {
       const host = await requireHostAuth(request, reply);
       if (!host) return; // requireHostAuth already sent the 401
 
-      reply.code(501).send({ error: "NOT_IMPLEMENTED" });
+      const { hostDisplayName } = request.body as { hostDisplayName: string };
+      const room = await createRoom(hostDisplayName);
+      reply.code(201).send(room);
+    },
+  );
+
+  app.get(
+    "/rooms/by-code/:joinCode",
+    {
+      schema: {
+        description: "Resolve a human-typed join code to a roomId, so a phone can open the WS channel.",
+        tags: ["rooms"],
+        params: joinCodeParamsSchema,
+        response: {
+          200: roomByCodeResponseSchema,
+          404: errorResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const { joinCode } = request.params as { joinCode: string };
+      const room = await findRoomByJoinCode(joinCode);
+      if (!room) {
+        reply.code(404).send({ error: "no room with that join code" });
+        return;
+      }
+      reply.send(room);
     },
   );
 

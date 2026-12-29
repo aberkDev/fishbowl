@@ -11,6 +11,7 @@
  */
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { OAuth2Client } from "google-auth-library";
+import { isEnabled } from "../flags/flags.js";
 
 const client = new OAuth2Client(process.env.GOOGLE_OAUTH_CLIENT_ID);
 
@@ -24,11 +25,22 @@ export interface AuthenticatedHost {
  * Verifies the bearer ID token on the request against Google's JWKS.
  * Throws if missing/invalid. Fastify route handlers call this directly
  * (or it's wired as a preHandler) rather than trusting any gateway.
+ *
+ * Gated by the "auth-disabled" flag: there's no real Google OAuth client
+ * yet (GOOGLE_OAUTH_CLIENT_ID is still a placeholder — see .env.example),
+ * so this flag lets host-only endpoints work for real in the meantime by
+ * returning a stub host identity instead of validating a token. Flip the
+ * flag off once a real OAuth client exists; nothing else about this
+ * function changes.
  */
 export async function requireHostAuth(
   request: FastifyRequest,
   reply: FastifyReply,
 ): Promise<AuthenticatedHost | undefined> {
+  if (isEnabled("auth-disabled")) {
+    return { googleSub: "auth-disabled", name: "Host" };
+  }
+
   const header = request.headers.authorization;
   if (!header?.startsWith("Bearer ")) {
     reply.code(401).send({ error: "missing bearer token" });

@@ -20,6 +20,21 @@ export const createRoomResponseSchema = {
   },
 } as const;
 
+export const joinCodeParamsSchema = {
+  type: "object",
+  required: ["joinCode"],
+  properties: {
+    joinCode: { type: "string", minLength: 1, maxLength: 12 },
+  },
+} as const;
+
+export const roomByCodeResponseSchema = {
+  type: "object",
+  properties: {
+    roomId: { type: "string" },
+  },
+} as const;
+
 export const submitPromptBodySchema = {
   type: "object",
   required: ["playerId", "text"],

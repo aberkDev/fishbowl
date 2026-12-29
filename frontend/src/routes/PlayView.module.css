@@ -6,6 +6,90 @@
   text-align: center;
 }
 
+.joinForm {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  align-items: stretch;
+  margin-top: 1.5rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  text-align: left;
+  font-size: 0.9rem;
+  color: #333;
+}
+
+.field input {
+  font-size: 1.1rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid #bbb;
+}
+
+.joinForm button,
+.teamButton,
+.teamButtonActive {
+  font-size: 1.1rem;
+  font-weight: 700;
+  padding: 0.65rem 1rem;
+  border-radius: 999px;
+  border: none;
+  cursor: pointer;
+}
+
+.joinForm button {
+  background: linear-gradient(180deg, #ffe9a8 0%, #ff8c1a 100%);
+  color: #1c3a52;
+}
+
+.joinForm button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.error {
+  color: #a3291a;
+  font-weight: 600;
+}
+
+.teamPrompt {
+  margin-top: 1.5rem;
+  font-weight: 600;
+}
+
+.teamButtons {
+  display: flex;
+  gap: 1rem;
+  justify-content: center;
+  margin-bottom: 1.5rem;
+}
+
+.teamButton {
+  background: #eee;
+  color: #333;
+}
+
+.teamButtonActive {
+  background: linear-gradient(180deg, #7fc8ec 0%, #2f6fd1 100%);
+  color: white;
+}
+
+.roster {
+  list-style: none;
+  padding: 0;
+  text-align: left;
+  border-top: 1px solid #ddd;
+  padding-top: 0.75rem;
+}
+
+.roster li {
+  padding: 0.25rem 0;
+}
+
 .switchLink {
   display: inline-block;
   margin-top: 2rem;

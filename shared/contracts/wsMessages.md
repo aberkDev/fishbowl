@@ -8,23 +8,27 @@ whenever a message type changes.
 
 | Message | Fires when |
 |---|---|
-| `join-room` | A player's (or the host's) client connects and attaches to a room's broadcast group. |
-| `start-turn` | The current clue-giver's device signals they're ready and the timer should start. |
-| `mark-correct` | The clue-giver (or a team teammate with the control, TBD in implementation) marks the current prompt as guessed. |
-| `mark-skip` | The current prompt is skipped without being guessed. |
-| `buzz-end-turn` | The turn's timer runs out, or the clue-giver ends it manually. |
+| `join-room` | A player's phone connects and submits a display name to join the lobby (the host also joins its own room this way, as the first "player"). |
+| `join-team` | A player taps "Team 1" or "Team 2" to self-organize (can be sent again later to switch teams). |
+| `start-turn` | The current clue-giver's device signals they're ready and the timer should start. **NOT_IMPLEMENTED.** |
+| `mark-correct` | The clue-giver (or a team teammate with the control, TBD in implementation) marks the current prompt as guessed. **NOT_IMPLEMENTED.** |
+| `mark-skip` | The current prompt is skipped without being guessed. **NOT_IMPLEMENTED.** |
+| `buzz-end-turn` | The turn's timer runs out, or the clue-giver ends it manually. **NOT_IMPLEMENTED.** |
 
 ## Server -> Client
 
 | Message | Fires when |
 |---|---|
-| `room-state` | Sent on connect/reconnect and after any state-changing event, so every client (host + every phone) can resync. This is the projection computed from the event log. |
-| `turn-started` | Broadcast to all clients in the room when a turn begins. |
-| `prompt-resolved` | Broadcast when a prompt is marked correct or skipped, so score/remaining-pool updates everywhere at once. |
-| `turn-ended` | Broadcast when a turn ends (buzzer, or last prompt in the round resolved). |
-| `round-ended` | Broadcast when all prompts have been exhausted for the active round. |
-| `game-ended` | Broadcast after round 3 ends. |
-| `error` | Any rejected action (e.g. a non-host sending a host-only action), sent only to the offending client. |
+| `joined` | Sent once, only to the socket that just sent `join-room`, carrying the `playerId` the server assigned it. |
+| `room-state` | Sent to every client in the room right after any roster change (join/team pick), so every client (host + every phone) can resync the live player list. |
+| `turn-started` | Broadcast to all clients in the room when a turn begins. **NOT_IMPLEMENTED.** |
+| `prompt-resolved` | Broadcast when a prompt is marked correct or skipped, so score/remaining-pool updates everywhere at once. **NOT_IMPLEMENTED.** |
+| `turn-ended` | Broadcast when a turn ends (buzzer, or last prompt in the round resolved). **NOT_IMPLEMENTED.** |
+| `round-ended` | Broadcast when all prompts have been exhausted for the active round. **NOT_IMPLEMENTED.** |
+| `game-ended` | Broadcast after round 3 ends. **NOT_IMPLEMENTED.** |
+| `error` | Any rejected action (e.g. a non-host sending a host-only action, or joining a room that doesn't exist), sent only to the offending client. |
 
-All of this is `NOT_IMPLEMENTED` until the corresponding backend handler is built — see
+`join-room`/`join-team`/`joined`/`room-state` are real and implemented (lobby only — teams are
+self-picked labels at this stage, not yet wired to actual gameplay). Everything marked
+NOT_IMPLEMENTED above fires that literal string as an `error` message — see
 `backend/src/ws/gameSocket.ts`.

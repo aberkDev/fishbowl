@@ -1,32 +1,53 @@
-import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { HostView } from "../src/routes/HostView";
-
-// @react-oauth/google needs a real Google script loaded in a browser;
-// stub it for the functional tier so we can assert our own render logic
-// (heading, sign-in affordance present) without a real OAuth round-trip —
-// that's covered separately in the full-integration/Playwright tier.
-vi.mock("@react-oauth/google", () => ({
-  GoogleOAuthProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  GoogleLogin: () => <button>Sign in with Google (stub)</button>,
-}));
+import { useFishbowlStore } from "../src/state/store";
 
 // The 3D backdrop needs a real WebGL context — stubbed here for the same
-// reason as HomeView's old test; see src/three/** coverage exclude notes.
+// reason as other components; see src/three/** coverage exclude notes.
 vi.mock("../src/three/FishbowlScene", () => ({
   FishbowlScene: () => <div data-testid="fishbowl-scene-stub" />,
 }));
 
+vi.mock("../src/api/client", () => ({
+  createRoom: vi.fn(async () => ({ roomId: "room-1", joinCode: "ABCD" })),
+}));
+
+// connectToRoom opens a real WebSocket — not available/needed for this
+// component-level test, which only asserts on createRoom()'s result.
+vi.mock("../src/ws/socket", () => ({
+  connectToRoom: vi.fn(() => ({ close: vi.fn() })),
+  send: vi.fn(),
+}));
+
 describe("HostView", () => {
-  it("renders the host heading and a sign-in affordance", () => {
+  afterEach(() => {
+    useFishbowlStore.setState({ roomId: null, joinCode: null, playerId: null, players: [] });
+  });
+
+  it("shows a title screen with a Start button before a room exists", () => {
     render(
       <MemoryRouter>
         <HostView />
       </MemoryRouter>,
     );
-    expect(screen.getByRole("heading", { name: /fishbowl — host/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /sign in with google/i })).toBeInTheDocument();
+    expect(screen.getByTestId("host-title")).toHaveTextContent("fishbowl");
+    expect(screen.getByTestId("start-button")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /sign in with google/i })).not.toBeInTheDocument();
+  });
+
+  it("creates a room and shows the join code + roster once Start is clicked", async () => {
+    render(
+      <MemoryRouter>
+        <HostView />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByTestId("start-button"));
+
+    await waitFor(() => expect(screen.getByTestId("join-code")).toHaveTextContent("ABCD"));
+    expect(screen.getByTestId("roster")).toBeInTheDocument();
   });
 
   it("includes a manual switch-to-player link", () => {
@@ -35,9 +56,6 @@ describe("HostView", () => {
         <HostView />
       </MemoryRouter>,
     );
-    expect(screen.getByRole("link", { name: /switch to player view/i })).toHaveAttribute(
-      "href",
-      "/play",
-    );
+    expect(screen.getByRole("link", { name: /switch to player view/i })).toHaveAttribute("href", "/play");
   });
 });

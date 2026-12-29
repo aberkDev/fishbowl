@@ -1,17 +1,11 @@
-import { describe, expect, it, beforeAll, afterAll } from "vitest";
+import { describe, expect, it, beforeAll, afterAll, afterEach } from "vitest";
 import { MongoDBContainer, type StartedMongoDBContainer } from "@testcontainers/mongodb";
 import { buildApp } from "../../src/app.js";
 import { connectMongo, disconnectMongo } from "../../src/db/mongo.js";
 
-/**
- * Functional tier for a persistence-backed route: real local MongoDB via
- * Testcontainers, real Fastify interface via inject(). Today this only
- * proves the NOT_IMPLEMENTED contract (501) and the host-auth gate
- * (401 without a token) — once room creation is implemented, this test
- * grows to assert the real behavior against the real database.
- */
 describe("POST /rooms", () => {
   let container: StartedMongoDBContainer;
+  const originalFlags = process.env.FEATURE_FLAGS_ENABLED;
 
   beforeAll(async () => {
     container = await new MongoDBContainer("mongo:7").start();
@@ -27,7 +21,12 @@ describe("POST /rooms", () => {
     await container.stop();
   });
 
+  afterEach(() => {
+    process.env.FEATURE_FLAGS_ENABLED = originalFlags;
+  });
+
   it("rejects a request with no host bearer token", async () => {
+    delete process.env.FEATURE_FLAGS_ENABLED;
     const app = await buildApp();
     const response = await app.inject({
       method: "POST",
@@ -35,6 +34,49 @@ describe("POST /rooms", () => {
       payload: { hostDisplayName: "Grandma" },
     });
     expect(response.statusCode).toBe(401);
+    await app.close();
+  });
+
+  it("creates a room with a join code when auth is disabled", async () => {
+    process.env.FEATURE_FLAGS_ENABLED = "auth-disabled";
+    const app = await buildApp();
+    const response = await app.inject({
+      method: "POST",
+      url: "/rooms",
+      payload: { hostDisplayName: "Grandma" },
+    });
+    expect(response.statusCode).toBe(201);
+    const body = response.json();
+    expect(typeof body.roomId).toBe("string");
+    expect(body.joinCode).toMatch(/^[A-Z2-9]{4}$/);
+    await app.close();
+  });
+
+  it("resolves a join code to its roomId", async () => {
+    process.env.FEATURE_FLAGS_ENABLED = "auth-disabled";
+    const app = await buildApp();
+    const created = await app.inject({
+      method: "POST",
+      url: "/rooms",
+      payload: { hostDisplayName: "Grandpa" },
+    });
+    const { roomId, joinCode } = created.json();
+
+    const resolved = await app.inject({ method: "GET", url: `/rooms/by-code/${joinCode}` });
+    expect(resolved.statusCode).toBe(200);
+    expect(resolved.json()).toEqual({ roomId });
+
+    // Case-insensitive, since people read codes aloud/type them lowercase.
+    const resolvedLower = await app.inject({ method: "GET", url: `/rooms/by-code/${joinCode.toLowerCase()}` });
+    expect(resolvedLower.statusCode).toBe(200);
+
+    await app.close();
+  });
+
+  it("404s on an unknown join code", async () => {
+    const app = await buildApp();
+    const response = await app.inject({ method: "GET", url: "/rooms/by-code/ZZZZ" });
+    expect(response.statusCode).toBe(404);
     await app.close();
   });
 });

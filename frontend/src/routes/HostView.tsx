@@ -1,10 +1,11 @@
-import { Suspense, lazy, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { GoogleOAuthProvider, GoogleLogin, type CredentialResponse } from "@react-oauth/google";
 import { createRoom } from "../api/client";
+import { connectToRoom } from "../ws/socket";
+import { useFishbowlStore } from "../state/store";
+import { FishHostDirector } from "../host/FishHostDirector";
+import type { PlayerProjection, TeamId } from "../../../shared/contracts/wsMessages";
 import styles from "./HostView.module.css";
-
-const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID ?? "";
 
 // Three.js + drei is ~1MB of the bundle — code-split it so /play never
 // pays for it, and so this component's own logic stays unit-testable
@@ -15,41 +16,101 @@ const FishbowlScene = lazy(() =>
 
 /**
  * The TV host view (`/host`) — the "main screen" everyone in the room
- * looks at. Fullscreen fishbowl animation as a waiting-room backdrop;
- * the actual host controls (sign-in, room state) sit on top of it.
+ * looks at. Fullscreen fishbowl animation as a backdrop throughout;
+ * before a room exists it's a title screen with a single Start button,
+ * and after Start it becomes the live lobby — join code plus every
+ * player's name, grouped by the team they've self-organized into.
  *
- * At walking-skeleton stage this proves the Google OIDC+PKCE sign-in
- * round-trips a real ID token to the backend's host-only endpoint, which
- * validates it and returns NOT_IMPLEMENTED (501) rather than
- * unauthenticated (401) — i.e. auth works end to end even before game
- * logic exists.
+ * Host sign-in is currently disabled server-side (see the "auth-disabled"
+ * flag in backend/src/auth/googleAuth.ts, pending a real Google OAuth
+ * client) — createRoom() below simply doesn't send a token, which the
+ * backend accepts while that flag is on.
  */
 export function HostView(): JSX.Element {
-  const [result, setResult] = useState<string | null>(null);
+  const { roomId, joinCode, players, setRoom, applyRoomState } = useFishbowlStore();
+  const [error, setError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const socketRef = useRef<WebSocket | null>(null);
 
-  async function onLogin(credential: CredentialResponse): Promise<void> {
-    if (!credential.credential) return;
-    const { status, body } = await createRoom(credential.credential, "Host");
-    setResult(`POST /rooms -> ${status}: ${JSON.stringify(body)}`);
+  useEffect(() => {
+    return () => socketRef.current?.close();
+  }, []);
+
+  async function onStart(): Promise<void> {
+    setError(null);
+    setStarting(true);
+    try {
+      const room = await createRoom("Host");
+      setRoom(room.roomId, room.joinCode);
+      socketRef.current = connectToRoom(room.roomId, (message) => {
+        if (message.type === "room-state") applyRoomState(message.state);
+      });
+    } catch (err) {
+      setError(`Could not start a room: ${String(err)}`);
+    } finally {
+      setStarting(false);
+    }
   }
 
+  const byTeam = (teamId: TeamId | null): PlayerProjection[] => players.filter((p) => p.teamId === teamId);
+
   return (
-    <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>
+    <>
       <Suspense fallback={null}>
         <FishbowlScene />
       </Suspense>
-      <main className={styles.container}>
-        <h1 className={styles.title}>fishbowl — host</h1>
-        <GoogleLogin onSuccess={onLogin} onError={() => setResult("Google sign-in failed")} />
-        {result && (
-          <p className={styles.result} data-testid="host-result">
-            {result}
+
+      {!roomId ? (
+        <main className={styles.titleScreen}>
+          <h1 className={styles.bigTitle} data-testid="host-title">
+            fishbowl
+          </h1>
+          <p className={styles.tagline}>the party game that lives in a fishbowl</p>
+          <button className={styles.startButton} onClick={onStart} disabled={starting} data-testid="start-button">
+            {starting ? "Starting…" : "Start"}
+          </button>
+          {error && (
+            <p className={styles.result} data-testid="host-error">
+              {error}
+            </p>
+          )}
+        </main>
+      ) : (
+        <main className={styles.lobby}>
+          {/* Pure side-effect: recites the welcome script through the 3
+              fish, then idle sarcastic chatter — nothing to render here. */}
+          <FishHostDirector />
+          <h1 className={styles.lobbyTitle}>fishbowl</h1>
+          <p className={styles.joinCode}>
+            Join code <strong data-testid="join-code">{joinCode}</strong>
           </p>
-        )}
-      </main>
+          <p className={styles.hint}>Open the player view on your phone and enter this code to join.</p>
+          <div className={styles.teams} data-testid="roster">
+            <TeamColumn label="Team 1" players={byTeam("team-1")} />
+            <TeamColumn label="Team 2" players={byTeam("team-2")} />
+            <TeamColumn label="Unassigned" players={byTeam(null)} />
+          </div>
+        </main>
+      )}
+
       <Link to="/play" className={styles.switchLink}>
         Joining from this device instead? Switch to player view
       </Link>
-    </GoogleOAuthProvider>
+    </>
+  );
+}
+
+function TeamColumn({ label, players }: { label: string; players: PlayerProjection[] }): JSX.Element {
+  return (
+    <div className={styles.teamColumn}>
+      <h2>
+        {label} <span className={styles.teamCount}>({players.length})</span>
+      </h2>
+      <ul>
+        {players.map((p) => (
+          <li key={p.playerId}>{p.displayName}</li>
+        ))}
+      </ul>
+    </div>
   );
 }
