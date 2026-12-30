@@ -5,10 +5,16 @@ import { connectToRoom } from "../ws/socket";
 import { useFishbowlStore } from "../state/store";
 import { useCountdown } from "../hooks/useCountdown";
 import { playerName, roundLabel, teamLabel } from "../lib/labels";
+import { computeTeamOrder } from "../lib/teamOrder";
 import { FishHostDirector } from "../host/FishHostDirector";
 import { startGameShowMusic, stopGameShowMusic } from "../host/gameShowMusic";
 import { generateJoinQrDataUrl } from "../host/joinQrCode";
-import { PROMPTS_PER_PLAYER, type PlayerProjection, type TeamId } from "../../../shared/contracts/wsMessages";
+import {
+  PROMPTS_PER_PLAYER,
+  type ActiveTurnProjection,
+  type PlayerProjection,
+  type TeamId,
+} from "../../../shared/contracts/wsMessages";
 import styles from "./HostView.module.css";
 
 // Three.js + drei is ~1MB of the bundle — code-split it so /play never
@@ -31,8 +37,19 @@ const FishbowlScene = lazy(() =>
  * backend accepts while that flag is on.
  */
 export function HostView(): JSX.Element {
-  const { roomId, joinCode, players, status, currentRound, scores, activeTurn, setRoom, applyRoomState, leaveRoom } =
-    useFishbowlStore();
+  const {
+    roomId,
+    joinCode,
+    players,
+    status,
+    currentRound,
+    scores,
+    activeTurn,
+    teamNextIndex,
+    setRoom,
+    applyRoomState,
+    leaveRoom,
+  } = useFishbowlStore();
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -129,79 +146,104 @@ export function HostView(): JSX.Element {
           )}
         </main>
       ) : (
-        <main className={styles.lobby}>
-          {/* Pure side-effect: recites the welcome script through the 3
-              fish, then idle sarcastic chatter — nothing to render here. */}
-          <FishHostDirector />
-          {/* startGameShowMusic() plays for as long as this lobby screen
-              is up (there's no later "round started" phase yet to stop it
-              for — whoever builds that should call stopGameShowMusic()
-              at that transition too, alongside cancel/unmount below). */}
-          <h1 className={styles.lobbyTitle}>fishbowl</h1>
-          <p className={styles.joinCode}>
-            Join code <strong data-testid="join-code">{joinCode}</strong>
-          </p>
-          {status === "lobby" && (
-            <>
-              <p className={styles.hint}>Open the player view on your phone and enter this code to join.</p>
-              {joinQrDataUrl && (
-                <div className={styles.joinQr}>
-                  <img src={joinQrDataUrl} alt={`QR code to join with code ${joinCode}`} data-testid="join-qr-code" />
-                  <p className={styles.joinQrHint}>...or just scan to join</p>
-                </div>
-              )}
-            </>
-          )}
-          {status === "completed" && (
-            <div data-testid="game-status" className={styles.turnStatus}>
-              <p className={styles.result}>
-                Game over —{" "}
-                {scores["team-1"] === scores["team-2"]
-                  ? "it's a tie!"
-                  : scores["team-1"] > scores["team-2"]
-                    ? "Team 1 wins!"
-                    : "Team 2 wins!"}
-              </p>
-              <p data-testid="scoreboard">
-                Team 1: {scores["team-1"]} — Team 2: {scores["team-2"]}
-              </p>
-            </div>
-          )}
-          {status === "in-progress" && (
-            <div data-testid="game-status" className={styles.turnStatus}>
-              {currentRound && <p className={styles.roundLabel}>{roundLabel(currentRound)}</p>}
-              <p data-testid="scoreboard">
-                Team 1: {scores["team-1"]} — Team 2: {scores["team-2"]}
-              </p>
-              {!activeTurn ? (
-                <p data-testid="waiting-for-turn">Waiting for the next turn…</p>
-              ) : activeTurn.startedAt == null ? (
-                <p data-testid="turn-pending">
-                  {playerName(players, activeTurn.clueGiverPlayerId)} ({teamLabel(activeTurn.teamId)}) is about to start their turn.
-                </p>
-              ) : (
-                <p data-testid="turn-in-progress">
-                  {playerName(players, activeTurn.clueGiverPlayerId)} ({teamLabel(activeTurn.teamId)}) —{" "}
-                  <strong data-testid="countdown">{secondsRemaining ?? activeTurn.secondsAllotted}s</strong> left,{" "}
-                  {activeTurn.promptsRemainingInRound} prompt{activeTurn.promptsRemainingInRound === 1 ? "" : "s"} left this round.
-                </p>
-              )}
-            </div>
-          )}
-          <div className={styles.teams} data-testid="roster">
-            <TeamColumn label="Team 1" players={byTeam("team-1")} />
-            <TeamColumn label="Team 2" players={byTeam("team-2")} />
-            <TeamColumn label="Unassigned" players={byTeam(null)} />
-          </div>
-          <button className={styles.cancelButton} onClick={onCancel} disabled={cancelling} data-testid="cancel-game-button">
-            {cancelling ? "Cancelling…" : "Cancel game"}
-          </button>
-          {error && (
-            <p className={styles.result} data-testid="host-error">
-              {error}
+        <div data-testid="roster">
+          <TeamPanel
+            side="left"
+            teamId="team-1"
+            label="Team 1"
+            players={players}
+            isLive={status !== "lobby"}
+            score={scores["team-1"]}
+            activeTurn={activeTurn}
+            nextIndex={teamNextIndex["team-1"]}
+          />
+
+          <main className={styles.lobby}>
+            {/* Pure side-effect: recites the welcome script through the 3
+                fish, then idle sarcastic chatter — nothing to render here. */}
+            <FishHostDirector />
+            {/* startGameShowMusic() plays for as long as this lobby screen
+                is up (there's no later "round started" phase yet to stop it
+                for — whoever builds that should call stopGameShowMusic()
+                at that transition too, alongside cancel/unmount below). */}
+            <h1 className={styles.lobbyTitle}>fishbowl</h1>
+            <p className={styles.joinCode}>
+              Join code <strong data-testid="join-code">{joinCode}</strong>
             </p>
-          )}
-        </main>
+            {status === "lobby" && (
+              <>
+                <p className={styles.hint}>Open the player view on your phone and enter this code to join.</p>
+                {joinQrDataUrl && (
+                  <div className={styles.joinQr}>
+                    <img src={joinQrDataUrl} alt={`QR code to join with code ${joinCode}`} data-testid="join-qr-code" />
+                    <p className={styles.joinQrHint}>...or just scan to join</p>
+                  </div>
+                )}
+                {byTeam(null).length > 0 && (
+                  <div className={styles.unassigned} data-testid="unassigned-players">
+                    <p className={styles.unassignedLabel}>Still picking a team:</p>
+                    <p>{byTeam(null).map((p) => p.displayName).join(", ")}</p>
+                  </div>
+                )}
+              </>
+            )}
+            {status === "completed" && (
+              <div data-testid="game-status" className={styles.turnStatus}>
+                <p className={styles.result}>
+                  Game over —{" "}
+                  {scores["team-1"] === scores["team-2"]
+                    ? "it's a tie!"
+                    : scores["team-1"] > scores["team-2"]
+                      ? "Team 1 wins!"
+                      : "Team 2 wins!"}
+                </p>
+                <p data-testid="scoreboard">
+                  Team 1: {scores["team-1"]} — Team 2: {scores["team-2"]}
+                </p>
+              </div>
+            )}
+            {status === "in-progress" && (
+              <div data-testid="game-status" className={styles.turnStatus}>
+                {currentRound && <p className={styles.roundLabel}>{roundLabel(currentRound)}</p>}
+                <p data-testid="scoreboard">
+                  Team 1: {scores["team-1"]} — Team 2: {scores["team-2"]}
+                </p>
+                {!activeTurn ? (
+                  <p data-testid="waiting-for-turn">Waiting for the next turn…</p>
+                ) : activeTurn.startedAt == null ? (
+                  <p data-testid="turn-pending">
+                    {playerName(players, activeTurn.clueGiverPlayerId)} ({teamLabel(activeTurn.teamId)}) is about to start their turn.
+                  </p>
+                ) : (
+                  <p data-testid="turn-in-progress">
+                    {playerName(players, activeTurn.clueGiverPlayerId)} ({teamLabel(activeTurn.teamId)}) —{" "}
+                    <strong data-testid="countdown">{secondsRemaining ?? activeTurn.secondsAllotted}s</strong> left,{" "}
+                    {activeTurn.promptsRemainingInRound} prompt{activeTurn.promptsRemainingInRound === 1 ? "" : "s"} left this round.
+                  </p>
+                )}
+              </div>
+            )}
+            <button className={styles.cancelButton} onClick={onCancel} disabled={cancelling} data-testid="cancel-game-button">
+              {cancelling ? "Cancelling…" : "Cancel game"}
+            </button>
+            {error && (
+              <p className={styles.result} data-testid="host-error">
+                {error}
+              </p>
+            )}
+          </main>
+
+          <TeamPanel
+            side="right"
+            teamId="team-2"
+            label="Team 2"
+            players={players}
+            isLive={status !== "lobby"}
+            score={scores["team-2"]}
+            activeTurn={activeTurn}
+            nextIndex={teamNextIndex["team-2"]}
+          />
+        </div>
       )}
 
       <Link to="/play" className={styles.switchLink}>
@@ -211,22 +253,74 @@ export function HostView(): JSX.Element {
   );
 }
 
-function TeamColumn({ label, players }: { label: string; players: PlayerProjection[] }): JSX.Element {
+/**
+ * A gameshow-style team podium, pinned to one side of the screen for the
+ * whole time a room exists. Shows the roster + prompt progress during
+ * the lobby; once the game's live, swaps to the team's score plus turn
+ * order with "Up now"/"Up next" call-outs — same logic PlayView's own
+ * team tabs use (see lib/teamOrder.ts), so both screens always agree.
+ */
+function TeamPanel({
+  side,
+  teamId,
+  label,
+  players,
+  isLive,
+  score,
+  activeTurn,
+  nextIndex,
+}: {
+  side: "left" | "right";
+  teamId: TeamId;
+  label: string;
+  players: PlayerProjection[];
+  isLive: boolean;
+  score: number;
+  activeTurn: ActiveTurnProjection | null;
+  nextIndex: number;
+}): JSX.Element {
+  const order = computeTeamOrder(players, teamId, nextIndex, activeTurn);
+  const sideClass = side === "left" ? styles.teamPanelLeft : styles.teamPanelRight;
+  const accentClass = teamId === "team-1" ? styles.teamPanelAccent1 : styles.teamPanelAccent2;
+
   return (
-    <div className={styles.teamColumn}>
-      <h2>
-        {label} <span className={styles.teamCount}>({players.length})</span>
-      </h2>
-      <ul>
-        {players.map((p) => (
-          <li key={p.playerId}>
-            {p.displayName}{" "}
-            <span className={styles.promptCount}>
-              ({p.promptCount}/{PROMPTS_PER_PLAYER} prompts)
-            </span>
-          </li>
-        ))}
-      </ul>
-    </div>
+    <aside className={`${styles.teamPanel} ${sideClass} ${accentClass}`} data-testid={`team-panel-${teamId}`}>
+      <h2 className={styles.teamPanelLabel}>{label}</h2>
+      {isLive && (
+        <p className={styles.teamPanelScore} data-testid={`team-score-${teamId}`}>
+          {score}
+        </p>
+      )}
+      <ol className={styles.teamPanelList}>
+        {order.length === 0 ? (
+          <li className={styles.teamPanelEmpty}>Waiting for players…</li>
+        ) : (
+          order.map(({ player, isUpNow, isUpNext }) => (
+            <li
+              key={player.playerId}
+              className={
+                isUpNow ? styles.teamPanelItemUpNow : isUpNext ? styles.teamPanelItemUpNext : styles.teamPanelItem
+              }
+            >
+              <span className={styles.teamPanelName}>{player.displayName}</span>
+              {isLive ? (
+                <>
+                  {isUpNow && (
+                    <span className={styles.teamPanelBadgeNow} data-testid={`up-now-${teamId}`}>
+                      Up now
+                    </span>
+                  )}
+                  {isUpNext && <span className={styles.teamPanelBadgeNext}>Up next</span>}
+                </>
+              ) : (
+                <span className={styles.teamPanelPromptCount}>
+                  {player.promptCount}/{PROMPTS_PER_PLAYER}
+                </span>
+              )}
+            </li>
+          ))
+        )}
+      </ol>
+    </aside>
   );
 }

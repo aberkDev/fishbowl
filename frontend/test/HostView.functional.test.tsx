@@ -86,6 +86,78 @@ describe("HostView", () => {
     expect(startGameShowMusic).toHaveBeenCalled();
   });
 
+  it("shows Team 1 and Team 2 as side panels, each with its own roster and prompt progress, during the lobby", async () => {
+    render(
+      <MemoryRouter>
+        <HostView />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByTestId("start-button"));
+    await waitFor(() => expect(screen.getByTestId("join-code")).toHaveTextContent("ABCD"));
+
+    useFishbowlStore.getState().applyRoomState({
+      roomId: "room-1",
+      joinCode: "ABCD",
+      status: "lobby",
+      players: [
+        { playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 2 },
+        { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-2", promptCount: 0 },
+        { playerId: "player-3", displayName: "Grandpa Joe", teamId: null, promptCount: 0 },
+      ],
+      currentRound: null,
+      scores: { "team-1": 0, "team-2": 0 },
+      activeTurn: null,
+      teamNextIndex: { "team-1": 0, "team-2": 0 },
+    });
+
+    await waitFor(() => expect(screen.getByTestId("team-panel-team-1")).toHaveTextContent("Aunt Carol"));
+    expect(screen.getByTestId("team-panel-team-1")).toHaveTextContent("2/3");
+    expect(screen.getByTestId("team-panel-team-2")).toHaveTextContent("Uncle Bob");
+    expect(screen.queryByTestId("team-score-team-1")).not.toBeInTheDocument(); // no score yet — nothing's been played
+    expect(screen.getByTestId("unassigned-players")).toHaveTextContent("Grandpa Joe");
+  });
+
+  it("shows each team's live score and calls out whoever's up now in its side panel once the game is underway", async () => {
+    render(
+      <MemoryRouter>
+        <HostView />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByTestId("start-button"));
+    await waitFor(() => expect(screen.getByTestId("join-code")).toHaveTextContent("ABCD"));
+
+    useFishbowlStore.getState().applyRoomState({
+      roomId: "room-1",
+      joinCode: "ABCD",
+      status: "in-progress",
+      players: [
+        { playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 },
+        { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-2", promptCount: 3 },
+      ],
+      currentRound: 1,
+      scores: { "team-1": 4, "team-2": 2 },
+      activeTurn: {
+        turnId: "turn-1",
+        round: 1,
+        teamId: "team-1",
+        clueGiverPlayerId: "player-1",
+        startedAt: new Date().toISOString(),
+        endsAt: new Date(Date.now() + 30_000).toISOString(),
+        secondsAllotted: 45,
+        skipsRemaining: 1,
+        promptsRemainingInRound: 3,
+      },
+      teamNextIndex: { "team-1": 0, "team-2": 0 },
+    });
+
+    await waitFor(() => expect(screen.getByTestId("team-score-team-1")).toHaveTextContent("4"));
+    expect(screen.getByTestId("team-score-team-2")).toHaveTextContent("2");
+    expect(screen.getByTestId("up-now-team-1")).toBeInTheDocument();
+    expect(screen.getByTestId("team-panel-team-2")).not.toHaveTextContent("Up now");
+    // Prompt counts are only meaningful pre-game — gone once scores are live.
+    expect(screen.getByTestId("team-panel-team-1")).not.toHaveTextContent("/3");
+  });
+
   it("shows a scannable join QR code while people are joining, pointing at /play?code=<the join code>", async () => {
     render(
       <MemoryRouter>

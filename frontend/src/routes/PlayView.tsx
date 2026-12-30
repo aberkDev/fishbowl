@@ -5,6 +5,7 @@ import { connectToRoom, send } from "../ws/socket";
 import { useFishbowlStore } from "../state/store";
 import { useCountdown } from "../hooks/useCountdown";
 import { playerName, roundLabel, teamLabel } from "../lib/labels";
+import { computeTeamOrder } from "../lib/teamOrder";
 import { clearPlayerSession, loadPlayerSession, savePlayerSession } from "../state/playerSession";
 import {
   PROMPTS_PER_PLAYER,
@@ -19,34 +20,6 @@ const RESTORE_TIMEOUT_MS = 5000;
 
 /** Under this many seconds left, the countdown turns urgent (red + pulsing) rather than its normal calm color. */
 const URGENT_SECONDS = 10;
-
-interface TeamOrderEntry {
-  player: PlayerProjection;
-  isUpNow: boolean;
-  isUpNext: boolean;
-}
-
-/**
- * This team's own players, in the exact order they'll take their turn —
- * same joinedAt order the backend uses to pick who's up (see
- * `teamNextIndex`'s doc comment in the shared contract). Whoever's at
- * that rotation index is either up right now (if it's this team's
- * active turn) or will be the next time play comes back around to them.
- */
-function computeTeamOrder(
-  players: PlayerProjection[],
-  teamId: TeamId,
-  nextIndex: number,
-  activeTurn: ActiveTurnProjection | null,
-): TeamOrderEntry[] {
-  const roster = players.filter((p) => p.teamId === teamId);
-  if (roster.length === 0) return [];
-  const upIndex = ((nextIndex % roster.length) + roster.length) % roster.length;
-  return roster.map((player, index) => {
-    const isUpNow = activeTurn?.teamId === teamId && activeTurn.clueGiverPlayerId === player.playerId;
-    return { player, isUpNow, isUpNext: !isUpNow && index === upIndex };
-  });
-}
 
 /** A small, unobtrusive reminder of the room's join code, pinned to the bottom of every post-join screen — not meant to be prominent, just there if someone needs to tell another latecomer the code. */
 function JoinCodeFooter({ joinCode }: { joinCode: string | null }): JSX.Element | null {
