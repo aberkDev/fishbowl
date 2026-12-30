@@ -313,11 +313,36 @@ describe("HostView", () => {
     });
 
     await waitFor(() => expect(screen.getByTestId("turn-pending")).toHaveTextContent("Aunt Carol"));
-    expect(screen.getByText("Round 1 — Taboo")).toBeInTheDocument();
+    expect(screen.getByTestId("round-corner")).toHaveTextContent("Round 1 — Taboo");
     expect(document.body.textContent).not.toMatch(/elephant|prompt text/i);
     // Nothing's actually ticking yet — the big top-center timer only
     // shows up once the clue-giver has started their turn.
     expect(screen.queryByTestId("countdown")).not.toBeInTheDocument();
+  });
+
+  it("doesn't show the round corner before the game starts or after it ends", async () => {
+    render(
+      <MemoryRouter>
+        <HostView />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByTestId("start-button"));
+    await waitFor(() => expect(screen.getByTestId("join-code")).toHaveTextContent("ABCD"));
+    expect(screen.queryByTestId("round-corner")).not.toBeInTheDocument(); // still in the lobby
+
+    useFishbowlStore.getState().applyRoomState({
+      roomId: "room-1",
+      joinCode: "ABCD",
+      status: "completed",
+      players: [{ playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 }],
+      currentRound: 3,
+      scores: { "team-1": 10, "team-2": 4 },
+      activeTurn: null,
+      teamNextIndex: { "team-1": 0, "team-2": 0 },
+    });
+
+    await waitFor(() => expect(screen.getByTestId("game-status")).toHaveTextContent("Game over"));
+    expect(screen.queryByTestId("round-corner")).not.toBeInTheDocument();
   });
 
   it("moves the join code from the centered lobby display to a small top-left corner once the game is on", async () => {

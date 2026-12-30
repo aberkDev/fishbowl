@@ -330,6 +330,14 @@ export function HostView(): JSX.Element {
                 Code <strong data-testid="join-code">{joinCode}</strong>
               </div>
             )}
+            {/* Which round, and what it is — tucked into the opposite
+                corner from the join code, out of the way of the
+                centered content but always visible at a glance. */}
+            {status === "in-progress" && currentRound && (
+              <div className={styles.roundCorner} data-testid="round-corner">
+                {roundLabel(currentRound)}
+              </div>
+            )}
             {status === "lobby" && (
               <>
                 <p className={styles.hint}>Open the player view on your phone and enter this code to join.</p>
@@ -364,7 +372,6 @@ export function HostView(): JSX.Element {
             )}
             {status === "in-progress" && (
               <div data-testid="game-status" className={styles.turnStatus}>
-                {currentRound && <p className={styles.roundLabel}>{roundLabel(currentRound)}</p>}
                 <p data-testid="scoreboard">
                   Team 1: {scores["team-1"]} — Team 2: {scores["team-2"]}
                 </p>

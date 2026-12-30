@@ -277,10 +277,21 @@
   border-radius: 12px;
 }
 
-.roundLabel {
-  margin: 0 0 0.5rem;
-  font-size: 1.3rem;
-  font-weight: 800;
+/* Which round it is and what kind of round that is — pinned to the
+   top-right corner, mirroring the join code's own corner on the left. */
+.roundCorner {
+  position: fixed;
+  top: 0.75rem;
+  right: 0.75rem;
+  z-index: 2;
+  padding: 0.35rem 0.75rem;
+  border-radius: 999px;
+  background: rgba(10, 26, 41, 0.75);
+  backdrop-filter: blur(4px);
+  color: #fff6e6;
+  font-size: 0.85rem;
+  font-weight: 700;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
 }
 
 .unassigned {
