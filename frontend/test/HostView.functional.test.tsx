@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { HostView } from "../src/routes/HostView";
 import { useFishbowlStore } from "../src/state/store";
 import { cancelRoom, createRoom, resolveJoinCode } from "../src/api/client";
-import { connectToRoom } from "../src/ws/socket";
+import { connectToRoomResilient } from "../src/ws/socket";
 import type { ServerToClientMessage } from "../../shared/contracts/wsMessages";
 
 // The 3D backdrop needs a real WebGL context — stubbed here for the same
@@ -41,10 +41,11 @@ vi.mock("../src/api/client", () => ({
   resolveJoinCode: vi.fn(async () => null),
 }));
 
-// connectToRoom opens a real WebSocket — not available/needed for this
-// component-level test, which only asserts on createRoom()'s result.
+// connectToRoomResilient opens a real WebSocket under the hood — not
+// available/needed for this component-level test, which only asserts on
+// createRoom()'s result and on messages/status changes it's fed directly.
 vi.mock("../src/ws/socket", () => ({
-  connectToRoom: vi.fn(() => ({ close: vi.fn() })),
+  connectToRoomResilient: vi.fn(() => ({ close: vi.fn() })),
   send: vi.fn(),
 }));
 
@@ -419,9 +420,9 @@ describe("HostView", () => {
     await userEvent.click(screen.getByTestId("start-button"));
     await waitFor(() => expect(screen.getByTestId("join-code")).toHaveTextContent("ABCD"));
 
-    // .at(-1), not [0] — connectToRoom's mock call history isn't reset
-    // between tests, so earlier tests' calls are still in there too.
-    const calls = vi.mocked(connectToRoom).mock.calls;
+    // .at(-1), not [0] — connectToRoomResilient's mock call history isn't
+    // reset between tests, so earlier tests' calls are still in there too.
+    const calls = vi.mocked(connectToRoomResilient).mock.calls;
     const onMessage = calls[calls.length - 1][1];
     function send(message: ServerToClientMessage): void {
       act(() => onMessage(message));
@@ -558,6 +559,30 @@ describe("HostView", () => {
 
     await waitFor(() => expect(screen.getByTestId("game-status")).toHaveTextContent("Team 1 wins"));
     expect(screen.getByTestId("scoreboard")).toHaveTextContent("Team 1: 10");
+  });
+
+  it("shows a reconnecting banner only while connectToRoomResilient reports a disconnect, and hides it again once reconnected", async () => {
+    render(
+      <MemoryRouter>
+        <HostView />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByTestId("start-button"));
+    await waitFor(() => expect(screen.getByTestId("join-code")).toHaveTextContent("ABCD"));
+
+    // .at(-1), not [0] — see the note on the correct-prompts test above;
+    // the mock's call history isn't reset between tests in this file.
+    const calls = vi.mocked(connectToRoomResilient).mock.calls;
+    const onStatusChange = calls[calls.length - 1][2];
+    expect(onStatusChange).toBeTypeOf("function");
+
+    expect(screen.queryByTestId("connection-status-banner")).not.toBeInTheDocument();
+
+    act(() => onStatusChange?.("disconnected"));
+    expect(screen.getByTestId("connection-status-banner")).toBeInTheDocument();
+
+    act(() => onStatusChange?.("connected"));
+    expect(screen.queryByTestId("connection-status-banner")).not.toBeInTheDocument();
   });
 
   it("includes a manual switch-to-player link", () => {

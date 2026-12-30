@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { cancelRoom, createRoom, resolveJoinCode } from "../api/client";
-import { connectToRoom } from "../ws/socket";
+import { connectToRoomResilient, type ConnectionStatus, type ResilientConnection } from "../ws/socket";
 import { useFishbowlStore } from "../state/store";
 import { useCountdown } from "../hooks/useCountdown";
 import { playerName, roundLabel, teamLabel } from "../lib/labels";
@@ -69,7 +69,16 @@ export function HostView(): JSX.Element {
   // won't see anything correctly guessed before it reconnected — only
   // live broadcasts from here on populate this, by design.
   const [correctPrompts, setCorrectPrompts] = useState<string[]>([]);
-  const socketRef = useRef<WebSocket | null>(null);
+  // A behind-the-scenes connectivity check: connectToRoomResilient (see
+  // ws/socket.ts) watches the socket's close/error events plus a
+  // periodic readyState poll, and reconnects on its own the moment
+  // either one trips — reconnecting is itself the "get the latest
+  // status" step, since every fresh connection gets the room's current
+  // state pushed to it immediately. This is only surfaced in the UI
+  // (connectionBanner below) while actually disconnected, so it stays
+  // invisible the rest of the time.
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("connected");
+  const socketRef = useRef<ResilientConnection | null>(null);
   const activeTurnIdRef = useRef<string | null>(null);
   const secondsRemaining = useCountdown(activeTurn?.endsAt ?? null);
 
@@ -131,7 +140,8 @@ export function HostView(): JSX.Element {
     try {
       const room = await createRoom("Host");
       setRoom(room.roomId, room.joinCode);
-      socketRef.current = connectToRoom(room.roomId, handleSocketMessage);
+      setConnectionStatus("connected");
+      socketRef.current = connectToRoomResilient(room.roomId, handleSocketMessage, setConnectionStatus);
     } catch (err) {
       setError(`Could not start a room: ${String(err)}`);
     } finally {
@@ -167,7 +177,8 @@ export function HostView(): JSX.Element {
         return;
       }
       setRoom(resolved.roomId, code);
-      socketRef.current = connectToRoom(resolved.roomId, handleSocketMessage);
+      setConnectionStatus("connected");
+      socketRef.current = connectToRoomResilient(resolved.roomId, handleSocketMessage, setConnectionStatus);
       setShowRecoverForm(false);
       setRecoverCode("");
     } catch (err) {
@@ -285,6 +296,15 @@ export function HostView(): JSX.Element {
         </>
       ) : (
         <div data-testid="roster">
+          {/* The connectivity check itself runs continuously and silently
+              (see connectToRoomResilient) — this only ever appears while
+              it's actually found something wrong, and disappears the
+              moment a fresh connection is back up and has re-synced. */}
+          {connectionStatus === "disconnected" && (
+            <div className={styles.connectionBanner} data-testid="connection-status-banner">
+              Reconnecting…
+            </div>
+          )}
           <TeamPanel
             side="left"
             teamId="team-1"
