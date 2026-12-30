@@ -144,9 +144,11 @@ describe("PlayView", () => {
     expect(screen.queryByTestId("give-props-button-player-1")).not.toBeInTheDocument();
     expect(screen.queryByTestId("give-props-button-player-2")).not.toBeInTheDocument();
 
+    // I'm player-1 — my own row expands, but has no Give Props button
+    // (nothing else to show there either, so the panel itself is absent).
     await userEvent.click(screen.getByTestId("player-row-player-1"));
-    expect(screen.getByTestId("give-props-button-player-1")).toBeInTheDocument();
-    expect(screen.queryByTestId("give-props-button-player-2")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("player-row-expanded-player-1")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("give-props-button-player-1")).not.toBeInTheDocument();
 
     // Opening a second row closes the first — only one at a time.
     await userEvent.click(screen.getByTestId("player-row-player-2"));
@@ -652,11 +654,15 @@ describe("PlayView", () => {
       },
     });
 
+    // I'm player-1 — switch to team-2's tab to give props to someone
+    // other than myself (my own row never has a Give Props button).
     await waitFor(() => expect(screen.getByTestId("team-order-list")).toHaveTextContent("Aunt Carol"));
-    await userEvent.click(screen.getByTestId("player-row-player-1"));
-    await userEvent.click(screen.getByTestId("give-props-button-player-1"));
+    await userEvent.click(screen.getByTestId("team-tab-2"));
+    await waitFor(() => expect(screen.getByTestId("team-order-list")).toHaveTextContent("Uncle Bob"));
+    await userEvent.click(screen.getByTestId("player-row-player-2"));
+    await userEvent.click(screen.getByTestId("give-props-button-player-2"));
 
-    expect(send).toHaveBeenCalledWith(expect.anything(), { type: "give-props", roomId: "room-1", playerId: "player-1" });
+    expect(send).toHaveBeenCalledWith(expect.anything(), { type: "give-props", roomId: "room-1", playerId: "player-2" });
   });
 
   it("shows final scores and declares a winner once the game is completed", () => {

@@ -76,7 +76,9 @@ function PlayerRow({
         </span>
         {trailing}
       </button>
-      {expanded && (
+      {/* No props button on your own row — there's nothing else to show
+          there yet, so your own row simply has nothing to expand into. */}
+      {expanded && player.playerId !== myPlayerId && (
         <div className={styles.playerRowExpanded} data-testid={`player-row-expanded-${player.playerId}`}>
           <button
             type="button"
