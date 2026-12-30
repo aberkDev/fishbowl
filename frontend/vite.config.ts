@@ -4,6 +4,14 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
+  // Binds the dev server to all network interfaces (not just localhost)
+  // so phones on the same Wi-Fi as the host machine can open it by that
+  // machine's LAN IP — printed in the "Network:" line `npm run dev`
+  // shows on startup. See src/lib/backendUrl.ts for the matching piece
+  // on the backend API/WS side.
+  server: {
+    host: true,
+  },
   test: {
     environment: "jsdom",
     setupFiles: ["./test/setup.ts"],

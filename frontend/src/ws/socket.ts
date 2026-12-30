@@ -1,6 +1,7 @@
 import type { ClientToServerMessage, ServerToClientMessage } from "../../../shared/contracts/wsMessages";
+import { defaultWsBaseUrl } from "../lib/backendUrl";
 
-const WS_BASE_URL = import.meta.env.VITE_WS_BASE_URL ?? "ws://localhost:3000";
+const WS_BASE_URL = import.meta.env.VITE_WS_BASE_URL ?? defaultWsBaseUrl();
 
 export function connectToRoom(
   roomId: string,

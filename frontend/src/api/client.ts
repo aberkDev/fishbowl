@@ -1,4 +1,6 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:3000";
+import { defaultHttpBaseUrl } from "../lib/backendUrl";
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? defaultHttpBaseUrl();
 
 export async function fetchHello(): Promise<{ message: string }> {
   const response = await fetch(`${API_BASE_URL}/hello`);

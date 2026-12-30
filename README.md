@@ -50,6 +50,18 @@ npm install
 npm run dev
 ```
 
+### Playing from other devices on the same network
+
+Both dev servers bind to all network interfaces, not just `localhost` — a phone on the same Wi-Fi
+as the host machine can open `http://<host machine's LAN IP>:5173/host` or `/play` directly, no
+tunneling needed. Find that IP with `ipconfig` (Windows) or `ifconfig`/`ip addr` (macOS/Linux);
+Vite's own startup log also prints a "Network:" URL alongside the usual "Local:" one. The frontend
+picks up whichever hostname the page itself was loaded from to reach the backend's API/WebSocket
+(see `frontend/src/lib/backendUrl.ts`), so this works without any extra configuration — just make
+sure the host machine's firewall allows inbound connections on ports 5173 and 3000 from the local
+network. The host screen's join QR code (shown once a room's open) already encodes whichever
+address loaded it, so scanning it works the same way whether that's `localhost` or a LAN IP.
+
 ## Status
 
 Foundation Phase scaffold — contract-first `NOT_IMPLEMENTED` stubs wired to self-hosted API docs
