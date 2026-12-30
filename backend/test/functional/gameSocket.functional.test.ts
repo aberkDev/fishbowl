@@ -103,6 +103,7 @@ describe("WS /ws/rooms/:roomId", () => {
         currentRound: null,
         scores: { "team-1": 0, "team-2": 0 },
         activeTurn: null,
+        teamNextIndex: { "team-1": 0, "team-2": 0 },
       },
     });
 

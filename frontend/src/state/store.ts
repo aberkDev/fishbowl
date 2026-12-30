@@ -6,6 +6,7 @@ import type {
   RoomStatus,
   RoundOrdinal,
   Scores,
+  TeamId,
 } from "../../../shared/contracts/wsMessages";
 
 /**
@@ -31,6 +32,8 @@ interface FishbowlState {
   currentRound: RoundOrdinal | null;
   scores: Scores;
   activeTurn: ActiveTurnProjection | null;
+  /** Per team: the index into that team's own roster (joinedAt order) of whoever's up now/next for them — see ActiveTurnProjection's doc comment on the server side. */
+  teamNextIndex: Record<TeamId, number>;
 
   setRoom: (roomId: string, joinCode: string) => void;
   setPlayerId: (playerId: string) => void;
@@ -39,6 +42,7 @@ interface FishbowlState {
 }
 
 const ZERO_SCORES: Scores = { "team-1": 0, "team-2": 0 };
+const ZERO_ROTATION: Record<TeamId, number> = { "team-1": 0, "team-2": 0 };
 
 export const useFishbowlStore = create<FishbowlState>((set) => ({
   helloMessage: null,
@@ -52,6 +56,7 @@ export const useFishbowlStore = create<FishbowlState>((set) => ({
   currentRound: null,
   scores: ZERO_SCORES,
   activeTurn: null,
+  teamNextIndex: ZERO_ROTATION,
 
   setRoom: (roomId, joinCode) => set({ roomId, joinCode }),
   setPlayerId: (playerId) => set({ playerId }),
@@ -64,6 +69,7 @@ export const useFishbowlStore = create<FishbowlState>((set) => ({
       currentRound: state.currentRound,
       scores: state.scores,
       activeTurn: state.activeTurn,
+      teamNextIndex: state.teamNextIndex,
     }),
   leaveRoom: () =>
     set({
@@ -75,5 +81,6 @@ export const useFishbowlStore = create<FishbowlState>((set) => ({
       currentRound: null,
       scores: ZERO_SCORES,
       activeTurn: null,
+      teamNextIndex: ZERO_ROTATION,
     }),
 }));

@@ -6,10 +6,122 @@ import { useFishbowlStore } from "../state/store";
 import { useCountdown } from "../hooks/useCountdown";
 import { playerName, roundLabel, teamLabel } from "../lib/labels";
 import { clearPlayerSession, loadPlayerSession, savePlayerSession } from "../state/playerSession";
-import { PROMPTS_PER_PLAYER, type ServerToClientMessage, type TeamId } from "../../../shared/contracts/wsMessages";
+import {
+  PROMPTS_PER_PLAYER,
+  type ActiveTurnProjection,
+  type PlayerProjection,
+  type ServerToClientMessage,
+  type TeamId,
+} from "../../../shared/contracts/wsMessages";
 import styles from "./PlayView.module.css";
 
 const RESTORE_TIMEOUT_MS = 5000;
+
+/** Under this many seconds left, the countdown turns urgent (red + pulsing) rather than its normal calm color. */
+const URGENT_SECONDS = 10;
+
+interface TeamOrderEntry {
+  player: PlayerProjection;
+  isUpNow: boolean;
+  isUpNext: boolean;
+}
+
+/**
+ * This team's own players, in the exact order they'll take their turn —
+ * same joinedAt order the backend uses to pick who's up (see
+ * `teamNextIndex`'s doc comment in the shared contract). Whoever's at
+ * that rotation index is either up right now (if it's this team's
+ * active turn) or will be the next time play comes back around to them.
+ */
+function computeTeamOrder(
+  players: PlayerProjection[],
+  teamId: TeamId,
+  nextIndex: number,
+  activeTurn: ActiveTurnProjection | null,
+): TeamOrderEntry[] {
+  const roster = players.filter((p) => p.teamId === teamId);
+  if (roster.length === 0) return [];
+  const upIndex = ((nextIndex % roster.length) + roster.length) % roster.length;
+  return roster.map((player, index) => {
+    const isUpNow = activeTurn?.teamId === teamId && activeTurn.clueGiverPlayerId === player.playerId;
+    return { player, isUpNow, isUpNext: !isUpNow && index === upIndex };
+  });
+}
+
+/** A small, unobtrusive reminder of the room's join code, pinned to the bottom of every post-join screen — not meant to be prominent, just there if someone needs to tell another latecomer the code. */
+function JoinCodeFooter({ joinCode }: { joinCode: string | null }): JSX.Element | null {
+  if (!joinCode) return null;
+  return (
+    <p className={styles.joinCodeFooter} data-testid="join-code-footer">
+      Game code: {joinCode}
+    </p>
+  );
+}
+
+/** Two tabs — one per team — each showing that team's turn order, with the current and next clue-giver called out. */
+function TeamOrderTabs({
+  players,
+  teamNextIndex,
+  activeTurn,
+  myPlayerId,
+}: {
+  players: PlayerProjection[];
+  teamNextIndex: Record<TeamId, number>;
+  activeTurn: ActiveTurnProjection | null;
+  myPlayerId: string | null;
+}): JSX.Element {
+  const [activeTab, setActiveTab] = useState<TeamId>(
+    () => players.find((p) => p.playerId === myPlayerId)?.teamId ?? "team-1",
+  );
+  const order = computeTeamOrder(players, activeTab, teamNextIndex?.[activeTab] ?? 0, activeTurn);
+
+  return (
+    <div className={styles.teamTabs} data-testid="team-tabs">
+      <div className={styles.tabButtons} role="tablist">
+        {(["team-1", "team-2"] as const).map((teamId) => (
+          <button
+            key={teamId}
+            role="tab"
+            aria-selected={activeTab === teamId}
+            className={activeTab === teamId ? styles.tabButtonActive : styles.tabButton}
+            onClick={() => setActiveTab(teamId)}
+            data-testid={teamId === "team-1" ? "team-tab-1" : "team-tab-2"}
+          >
+            {teamLabel(teamId)}
+          </button>
+        ))}
+      </div>
+      <ol className={styles.orderList} data-testid="team-order-list">
+        {order.length === 0 ? (
+          <li className={styles.orderEmpty}>Nobody's joined this team yet.</li>
+        ) : (
+          order.map(({ player, isUpNow, isUpNext }, index) => (
+            <li
+              key={player.playerId}
+              className={isUpNow ? styles.orderItemUpNow : isUpNext ? styles.orderItemUpNext : styles.orderItem}
+            >
+              <span className={styles.orderPosition}>{index + 1}</span>
+              <span className={styles.orderName}>
+                {player.displayName}
+                {player.playerId === myPlayerId ? " (you)" : ""}
+              </span>
+              {isUpNow && (
+                <span className={styles.orderBadgeNow} data-testid="order-badge-up-now">
+                  Up now
+                </span>
+              )}
+              {isUpNext && (
+                <span className={styles.orderBadgeNext} data-testid="order-badge-up-next">
+                  Up next
+                </span>
+              )}
+            </li>
+          ))
+        )}
+      </ol>
+    </div>
+  );
+}
 
 /**
  * The player's phone view (`/play`). Players never sign in — they enter
@@ -23,8 +135,21 @@ const RESTORE_TIMEOUT_MS = 5000;
  * player is still in it.
  */
 export function PlayView(): JSX.Element {
-  const { roomId, playerId, players, status, currentRound, scores, activeTurn, setRoom, setPlayerId, applyRoomState, leaveRoom } =
-    useFishbowlStore();
+  const {
+    roomId,
+    joinCode,
+    playerId,
+    players,
+    status,
+    currentRound,
+    scores,
+    activeTurn,
+    teamNextIndex,
+    setRoom,
+    setPlayerId,
+    applyRoomState,
+    leaveRoom,
+  } = useFishbowlStore();
   const [codeInput, setCodeInput] = useState("");
   const [nameInput, setNameInput] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -234,7 +359,7 @@ export function PlayView(): JSX.Element {
   if (restoring) {
     return (
       <main className={styles.container}>
-        <h1>fishbowl</h1>
+        <h1 className={styles.bigTitle}>fishbowl</h1>
         <p data-testid="restoring-session">Reconnecting you to your game…</p>
       </main>
     );
@@ -243,7 +368,7 @@ export function PlayView(): JSX.Element {
   if (!roomId || !playerId) {
     return (
       <main className={styles.container}>
-        <h1>fishbowl</h1>
+        <h1 className={styles.bigTitle}>fishbowl</h1>
         <form onSubmit={onJoin} className={styles.joinForm}>
           <label className={styles.field}>
             Join code
@@ -285,18 +410,24 @@ export function PlayView(): JSX.Element {
   const isFirstPlayer = players.length > 0 && players[0].playerId === playerId;
 
   if (status === "completed") {
-    const winner =
-      scores["team-1"] === scores["team-2"] ? "It's a tie!" : scores["team-1"] > scores["team-2"] ? "Team 1 wins!" : "Team 2 wins!";
+    const tie = scores["team-1"] === scores["team-2"];
+    const winner = tie ? "It's a tie!" : scores["team-1"] > scores["team-2"] ? "Team 1 wins!" : "Team 2 wins!";
     return (
       <main className={styles.container}>
-        <h1>fishbowl</h1>
-        <p data-testid="game-over">Game over — {winner}</p>
-        <p data-testid="final-scores">
-          Team 1: {scores["team-1"]} — Team 2: {scores["team-2"]}
-        </p>
+        <h1 className={styles.bigTitle}>fishbowl</h1>
+        <div className={styles.winnerCard}>
+          <p className={styles.winnerEmoji}>{tie ? "🤝" : "🏆"}</p>
+          <p data-testid="game-over" className={styles.winnerText}>
+            Game over — {winner}
+          </p>
+          <p data-testid="final-scores" className={styles.finalScoreLine}>
+            Team 1: {scores["team-1"]} — Team 2: {scores["team-2"]}
+          </p>
+        </div>
         <button className={styles.leaveButton} onClick={onLeave} data-testid="leave-button">
           Leave game
         </button>
+        <JoinCodeFooter joinCode={joinCode} />
       </main>
     );
   }
@@ -304,68 +435,89 @@ export function PlayView(): JSX.Element {
   if (status === "in-progress") {
     const isClueGiver = activeTurn?.clueGiverPlayerId === playerId;
     const turnStarted = activeTurn?.startedAt != null;
+    const shownSeconds = secondsRemaining ?? activeTurn?.secondsAllotted ?? 0;
+    const urgent = turnStarted && shownSeconds <= URGENT_SECONDS;
 
     return (
       <main className={styles.container}>
-        <h1>fishbowl</h1>
-        {currentRound && <p data-testid="round-label">{roundLabel(currentRound)}</p>}
-        <p data-testid="scoreboard">
-          Team 1: {scores["team-1"]} — Team 2: {scores["team-2"]}
-        </p>
+        <h1 className={styles.bigTitle}>fishbowl</h1>
+        <div className={styles.scoreHeader}>
+          {currentRound && (
+            <p className={styles.roundLabel} data-testid="round-label">
+              {roundLabel(currentRound)}
+            </p>
+          )}
+          <p className={styles.scoreboard} data-testid="scoreboard">
+            <span className={styles.scorePill}>Team 1: {scores["team-1"]}</span>
+            <span className={styles.scorePill}>Team 2: {scores["team-2"]}</span>
+          </p>
+        </div>
 
         {!activeTurn ? (
-          <p data-testid="waiting-for-turn">Waiting for the next turn…</p>
+          <p className={styles.waitingBanner} data-testid="waiting-for-turn">
+            Waiting for the next turn…
+          </p>
         ) : isClueGiver && !turnStarted ? (
-          <>
-            <p data-testid="your-turn">It's your turn! ({teamLabel(activeTurn.teamId)})</p>
-            <button className={styles.startGameButton} onClick={onStartTurn} data-testid="start-turn-button">
+          <div className={styles.myTurnCard}>
+            <p className={styles.myTurnHeadline} data-testid="your-turn">
+              🎉 It's your turn! ({teamLabel(activeTurn.teamId)})
+            </p>
+            <button className={styles.startTurnButton} onClick={onStartTurn} data-testid="start-turn-button">
               Start ({activeTurn.secondsAllotted}s)
             </button>
-          </>
+          </div>
         ) : isClueGiver && turnStarted ? (
           <div className={styles.turnPanel} data-testid="clue-giver-panel">
-            <p className={styles.countdown} data-testid="countdown">
-              {secondsRemaining ?? activeTurn.secondsAllotted}s
+            <p className={urgent ? styles.countdownUrgent : styles.countdown} data-testid="countdown">
+              {shownSeconds}
             </p>
             <p className={styles.promptText} data-testid="current-prompt">
               {currentPrompt?.text ?? "Loading your prompt…"}
             </p>
             <div className={styles.turnButtons}>
-              <button onClick={onMarkCorrect} data-testid="got-it-button">
-                Got it!
+              <button className={styles.gotItButton} onClick={onMarkCorrect} data-testid="got-it-button">
+                ✅ Got it!
               </button>
-              <button onClick={onSkip} disabled={activeTurn.skipsRemaining <= 0} data-testid="skip-button">
-                Skip {activeTurn.skipsRemaining > 0 ? `(${activeTurn.skipsRemaining} left)` : "(none left)"}
+              <button
+                className={styles.skipButton}
+                onClick={onSkip}
+                disabled={activeTurn.skipsRemaining <= 0}
+                data-testid="skip-button"
+              >
+                ⏭ Skip {activeTurn.skipsRemaining > 0 ? `(${activeTurn.skipsRemaining} left)` : "(none left)"}
               </button>
             </div>
           </div>
         ) : (
-          <p data-testid="waiting-for-clue-giver">
-            {playerName(players, activeTurn.clueGiverPlayerId)} ({teamLabel(activeTurn.teamId)}) is up
-            {turnStarted ? ` — ${secondsRemaining ?? activeTurn.secondsAllotted}s left` : ", about to start"}.
-          </p>
+          <div className={styles.upNowBanner} data-testid="waiting-for-clue-giver">
+            <p className={styles.upNowName}>
+              {playerName(players, activeTurn.clueGiverPlayerId)}
+              <span className={styles.upNowTeam}> · {teamLabel(activeTurn.teamId)}</span>
+            </p>
+            {turnStarted ? (
+              <p className={urgent ? styles.countdownUrgentSmall : styles.countdownSmall} data-testid="countdown">
+                {shownSeconds}s left
+              </p>
+            ) : (
+              <p className={styles.upNowHint}>about to start…</p>
+            )}
+          </div>
         )}
 
-        <ul className={styles.roster} data-testid="player-roster">
-          {players.map((p) => (
-            <li key={p.playerId}>
-              {p.displayName}
-              {p.teamId ? ` — ${p.teamId === "team-1" ? "Team 1" : "Team 2"}` : ""}
-              {p.playerId === playerId ? " (you)" : ""}
-            </li>
-          ))}
-        </ul>
+        <TeamOrderTabs players={players} teamNextIndex={teamNextIndex} activeTurn={activeTurn} myPlayerId={playerId} />
+
         <button className={styles.leaveButton} onClick={onLeave} data-testid="leave-button">
           Leave game
         </button>
+        <JoinCodeFooter joinCode={joinCode} />
       </main>
     );
   }
 
   return (
     <main className={styles.container}>
-      <h1>fishbowl</h1>
-      <p data-testid="lobby-status">
+      <h1 className={styles.bigTitle}>fishbowl</h1>
+      <p className={styles.lobbyStatus} data-testid="lobby-status">
         You're in! {me ? `Playing as ${me.displayName}.` : null}
       </p>
       <p className={styles.teamPrompt}>Pick a team:</p>
@@ -431,6 +583,7 @@ export function PlayView(): JSX.Element {
       <button className={styles.leaveButton} onClick={onLeave} data-testid="leave-button">
         Leave game
       </button>
+      <JoinCodeFooter joinCode={joinCode} />
     </main>
   );
 }

@@ -69,7 +69,11 @@ export interface ActiveTurnProjection {
   promptsRemainingInRound: number;
 }
 
-/** The room's full live state: lobby roster plus round/score/turn state (scores start at zero at room creation, before there's anything to play for — simpler than a null to branch on everywhere). */
+/**
+ * The room's full live state: lobby roster plus round/score/turn state
+ * (scores start at zero at room creation, before there's anything to
+ * play for — simpler than a null to branch on everywhere).
+ */
 export interface RoomStateProjection {
   roomId: RoomId;
   joinCode: string;
@@ -78,6 +82,15 @@ export interface RoomStateProjection {
   currentRound: RoundOrdinal | null;
   scores: Scores;
   activeTurn: ActiveTurnProjection | null;
+  /**
+   * Per team, the index (into that team's own players, in the same
+   * joinedAt order `players` is already sorted by) of whoever is up for
+   * that team right now, or will be the next time play returns to them.
+   * Lets any client build a "batting order" view — current clue-giver
+   * and "up next" — for both teams without knowing the turn-by-turn
+   * history, just this one pointer per team.
+   */
+  teamNextIndex: Record<TeamId, number>;
 }
 
 // ---- Client -> Server ----

@@ -154,6 +154,10 @@ export async function getRoomState(roomId: RoomId): Promise<RoomStateProjection 
     currentRound: (room.currentRound as RoundOrdinal | null) ?? null,
     scores: (room.scores as Scores | undefined) ?? { "team-1": 0, "team-2": 0 },
     activeTurn: await projectActiveTurn(roomId, room.activeTurnId as string | null | undefined),
+    teamNextIndex: {
+      "team-1": (room.team1NextIndex as number | undefined) ?? 0,
+      "team-2": (room.team2NextIndex as number | undefined) ?? 0,
+    },
   };
 }
 

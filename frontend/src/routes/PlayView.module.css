@@ -1,10 +1,48 @@
+@keyframes pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.08);
+  }
+}
+
+@keyframes popIn {
+  from {
+    transform: scale(0.85);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
 .container {
   font-family: system-ui, sans-serif;
   max-width: 480px;
-  margin: 2rem auto;
-  padding: 1rem;
+  margin: 0 auto;
+  min-height: 100vh;
+  padding: 1.5rem 1rem 3rem;
   text-align: center;
+  color: #fff6e6;
+  background: linear-gradient(180deg, #2f6fd1 0%, #1c3a52 45%, #0e2236 100%);
 }
+
+.bigTitle {
+  margin: 0 0 1rem;
+  font-size: clamp(2.2rem, 10vw, 3rem);
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  background: linear-gradient(180deg, #fff7e0 0%, #ffd77a 35%, #5fb3d9 70%, #9fd8ff 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: 0 4px 0 rgba(0, 0, 0, 0.2);
+}
+
+/* ---- Join form ---- */
 
 .joinForm {
   display: flex;
@@ -12,22 +50,29 @@
   gap: 1rem;
   align-items: stretch;
   margin-top: 1.5rem;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 20px;
+  padding: 1.25rem;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15);
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.35rem;
   text-align: left;
   font-size: 0.9rem;
-  color: #333;
+  font-weight: 600;
+  color: #fff6e6;
 }
 
 .field input {
   font-size: 1.1rem;
-  padding: 0.6rem 0.75rem;
-  border-radius: 8px;
-  border: 1px solid #bbb;
+  padding: 0.7rem 0.9rem;
+  border-radius: 12px;
+  border: none;
+  background: #fff;
+  color: #1c3a52;
 }
 
 .joinForm button,
@@ -35,15 +80,23 @@
 .teamButtonActive {
   font-size: 1.1rem;
   font-weight: 700;
-  padding: 0.65rem 1rem;
+  padding: 0.75rem 1rem;
   border-radius: 999px;
   border: none;
   cursor: pointer;
+  transition: transform 0.08s ease;
+}
+
+.joinForm button:active:not(:disabled),
+.teamButton:active,
+.teamButtonActive:active {
+  transform: scale(0.97);
 }
 
 .joinForm button {
   background: linear-gradient(180deg, #ffe9a8 0%, #ff8c1a 100%);
   color: #1c3a52;
+  box-shadow: 0 4px 0 #b85f10;
 }
 
 .joinForm button:disabled {
@@ -52,13 +105,23 @@
 }
 
 .error {
-  color: #a3291a;
+  color: #ffd2cc;
+  background: rgba(163, 41, 26, 0.35);
+  border-radius: 10px;
+  padding: 0.5rem 0.75rem;
   font-weight: 600;
+}
+
+/* ---- Lobby ---- */
+
+.lobbyStatus {
+  font-size: 1.05rem;
 }
 
 .teamPrompt {
   margin-top: 1.5rem;
-  font-weight: 600;
+  font-weight: 700;
+  font-size: 1.1rem;
 }
 
 .teamButtons {
@@ -69,18 +132,19 @@
 }
 
 .teamButton {
-  background: #eee;
-  color: #333;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff6e6;
 }
 
 .teamButtonActive {
   background: linear-gradient(180deg, #7fc8ec 0%, #2f6fd1 100%);
   color: white;
+  box-shadow: 0 4px 0 #1c4e92;
 }
 
 .promptPrompt {
   margin-top: 1.5rem;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .promptForm {
@@ -92,9 +156,9 @@
 .promptForm input {
   flex: 1;
   font-size: 1rem;
-  padding: 0.6rem 0.75rem;
-  border-radius: 8px;
-  border: 1px solid #bbb;
+  padding: 0.7rem 0.9rem;
+  border-radius: 12px;
+  border: none;
 }
 
 .promptForm button {
@@ -113,25 +177,151 @@
   cursor: default;
 }
 
-.turnPanel {
-  margin: 1.5rem 0;
-  padding: 1rem;
-  border-radius: 12px;
-  background: #1c3a52;
+.startGameButton {
+  display: block;
+  width: 100%;
+  margin-bottom: 1.5rem;
+  font: inherit;
+  font-size: 1.1rem;
+  font-weight: 700;
+  padding: 0.85rem 1rem;
+  border-radius: 999px;
+  border: none;
+  cursor: pointer;
+  background: linear-gradient(180deg, #8fe3a0 0%, #1f9d4a 100%);
   color: white;
-  text-align: center;
+  box-shadow: 0 4px 0 #156b32;
 }
 
-.countdown {
-  font-size: 2.5rem;
+.roster {
+  list-style: none;
+  padding: 0.75rem 0 0;
+  margin: 0.5rem 0 0;
+  text-align: left;
+  border-top: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.roster li {
+  padding: 0.3rem 0;
+}
+
+/* ---- In-progress: round + score header ---- */
+
+.scoreHeader {
+  margin-bottom: 1rem;
+}
+
+.roundLabel {
+  margin: 0 0 0.5rem;
+  font-size: 1.3rem;
   font-weight: 800;
+  color: #ffd77a;
+}
+
+.scoreboard {
+  display: flex;
+  gap: 0.75rem;
+  justify-content: center;
   margin: 0;
 }
 
-.promptText {
-  font-size: 1.5rem;
+.scorePill {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  padding: 0.35rem 0.9rem;
   font-weight: 700;
-  margin: 0.5rem 0 1rem;
+  font-size: 0.95rem;
+}
+
+/* ---- Turn states ---- */
+
+.waitingBanner {
+  margin: 1.5rem 0;
+  padding: 1.25rem;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.myTurnCard {
+  margin: 1.5rem 0;
+  padding: 1.5rem;
+  border-radius: 20px;
+  background: linear-gradient(180deg, #ffe9a8 0%, #ff8c1a 100%);
+  color: #1c3a52;
+  animation: popIn 0.25s ease;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.myTurnHeadline {
+  margin: 0 0 1rem;
+  font-size: 1.4rem;
+  font-weight: 800;
+}
+
+.startTurnButton {
+  font: inherit;
+  font-size: 1.3rem;
+  font-weight: 800;
+  padding: 1rem 2.5rem;
+  border-radius: 999px;
+  border: none;
+  cursor: pointer;
+  background: linear-gradient(180deg, #8fe3a0 0%, #1f9d4a 100%);
+  color: white;
+  box-shadow: 0 5px 0 #156b32;
+  transition: transform 0.08s ease;
+}
+
+.startTurnButton:active {
+  transform: translateY(3px);
+  box-shadow: 0 2px 0 #156b32;
+}
+
+.turnPanel {
+  margin: 1.5rem 0;
+  padding: 1.5rem 1.25rem;
+  border-radius: 20px;
+  background: #102a40;
+  color: white;
+  text-align: center;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.countdown {
+  font-size: clamp(3rem, 18vw, 4.5rem);
+  font-weight: 900;
+  margin: 0;
+  color: #8fe3a0;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.countdownUrgent {
+  composes: countdown;
+  color: #ff6b5e;
+  animation: pulse 0.6s ease-in-out infinite;
+}
+
+.countdownSmall {
+  font-size: 1.4rem;
+  font-weight: 800;
+  margin: 0.25rem 0 0;
+  color: #8fe3a0;
+  font-variant-numeric: tabular-nums;
+}
+
+.countdownUrgentSmall {
+  composes: countdownSmall;
+  color: #ff6b5e;
+  animation: pulse 0.6s ease-in-out infinite;
+}
+
+.promptText {
+  font-size: clamp(1.5rem, 8vw, 2.1rem);
+  font-weight: 800;
+  margin: 0.5rem 0 1.25rem;
 }
 
 .turnButtons {
@@ -140,78 +330,237 @@
   justify-content: center;
 }
 
-.turnButtons button {
+.gotItButton,
+.skipButton {
   font-size: 1.1rem;
   font-weight: 700;
-  padding: 0.75rem 1.25rem;
+  padding: 0.85rem 1.25rem;
   border-radius: 999px;
   border: none;
   cursor: pointer;
+  flex: 1;
+  transition: transform 0.08s ease;
 }
 
-.turnButtons button:first-child {
+.gotItButton:active,
+.skipButton:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.gotItButton {
   background: linear-gradient(180deg, #8fe3a0 0%, #1f9d4a 100%);
   color: white;
+  box-shadow: 0 4px 0 #156b32;
 }
 
-.turnButtons button:last-child {
+.skipButton {
   background: #eee;
   color: #333;
+  box-shadow: 0 4px 0 #b9b9b9;
 }
 
-.turnButtons button:disabled {
+.skipButton:disabled {
   opacity: 0.5;
   cursor: default;
+  box-shadow: none;
 }
 
-.startGameButton {
-  display: block;
-  width: 100%;
-  margin-bottom: 1.5rem;
-  font: inherit;
-  font-size: 1.1rem;
+.upNowBanner {
+  margin: 1.5rem 0;
+  padding: 1.25rem;
+  border-radius: 20px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.05) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.upNowName {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 800;
+}
+
+.upNowTeam {
+  font-weight: 600;
+  font-size: 1rem;
+  opacity: 0.85;
+}
+
+.upNowHint {
+  margin: 0.25rem 0 0;
+  opacity: 0.8;
+  font-style: italic;
+}
+
+/* ---- Team order tabs ---- */
+
+.teamTabs {
+  margin: 1.75rem 0 1.5rem;
+  text-align: left;
+}
+
+.tabButtons {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.tabButton,
+.tabButtonActive {
+  flex: 1;
+  font-size: 1rem;
   font-weight: 700;
-  padding: 0.75rem 1rem;
+  padding: 0.6rem 0.5rem;
   border-radius: 999px;
   border: none;
   cursor: pointer;
-  background: linear-gradient(180deg, #8fe3a0 0%, #1f9d4a 100%);
-  color: white;
+  text-align: center;
 }
 
-.roster {
+.tabButton {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff6e6;
+}
+
+.tabButtonActive {
+  background: linear-gradient(180deg, #ffe9a8 0%, #ff8c1a 100%);
+  color: #1c3a52;
+}
+
+.orderList {
   list-style: none;
+  margin: 0;
   padding: 0;
-  text-align: left;
-  border-top: 1px solid #ddd;
-  padding-top: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
 }
 
-.roster li {
-  padding: 0.25rem 0;
+.orderEmpty {
+  padding: 0.75rem;
+  opacity: 0.75;
+  font-style: italic;
 }
+
+.orderItem,
+.orderItemUpNow,
+.orderItemUpNext {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.orderItemUpNow {
+  background: linear-gradient(90deg, rgba(255, 216, 122, 0.3) 0%, rgba(255, 140, 26, 0.25) 100%);
+  box-shadow: 0 0 0 2px #ffd77a inset;
+}
+
+.orderItemUpNext {
+  background: rgba(127, 200, 236, 0.18);
+  box-shadow: 0 0 0 1px rgba(127, 200, 236, 0.6) inset;
+}
+
+.orderPosition {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.15);
+  font-size: 0.8rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.orderName {
+  flex: 1;
+  font-weight: 600;
+}
+
+.orderBadgeNow {
+  font-size: 0.7rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.2rem 0.5rem;
+  border-radius: 999px;
+  background: #ffd77a;
+  color: #1c3a52;
+}
+
+.orderBadgeNext {
+  font-size: 0.7rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.2rem 0.5rem;
+  border-radius: 999px;
+  background: rgba(127, 200, 236, 0.8);
+  color: #1c3a52;
+}
+
+/* ---- Game over ---- */
+
+.winnerCard {
+  margin: 1.5rem 0;
+  padding: 2rem 1.5rem;
+  border-radius: 24px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.04) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  animation: popIn 0.3s ease;
+}
+
+.winnerEmoji {
+  font-size: 3rem;
+  margin: 0;
+}
+
+.winnerText {
+  font-size: 1.4rem;
+  font-weight: 800;
+  margin: 0.5rem 0;
+}
+
+.finalScoreLine {
+  font-size: 1.1rem;
+  font-weight: 600;
+  opacity: 0.9;
+  margin: 0;
+}
+
+/* ---- Shared ---- */
 
 .leaveButton {
   display: block;
   margin: 1.5rem auto 0;
   font: inherit;
   font-size: 0.95rem;
-  font-weight: 600;
-  padding: 0.5rem 1.25rem;
-  border: 1px solid #c33;
+  font-weight: 700;
+  padding: 0.6rem 1.5rem;
+  border: 1px solid rgba(255, 107, 94, 0.6);
   border-radius: 999px;
-  color: #a3291a;
+  color: #ff6b5e;
   background: transparent;
   cursor: pointer;
 }
 
 .leaveButton:hover {
-  background: #fdeceb;
+  background: rgba(255, 107, 94, 0.12);
+}
+
+.joinCodeFooter {
+  margin: 0.75rem 0 0;
+  font-size: 0.7rem;
+  letter-spacing: 0.1em;
+  color: rgba(255, 246, 230, 0.45);
 }
 
 .switchLink {
   display: inline-block;
   margin-top: 2rem;
-  color: #555;
+  color: rgba(255, 246, 230, 0.7);
   font-size: 0.85rem;
 }

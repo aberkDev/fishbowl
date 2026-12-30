@@ -49,6 +49,7 @@ describe("HostView", () => {
       currentRound: null,
       scores: { "team-1": 0, "team-2": 0 },
       activeTurn: null,
+      teamNextIndex: { "team-1": 0, "team-2": 0 },
     });
     startGameShowMusic.mockClear();
     stopGameShowMusic.mockClear();
@@ -111,6 +112,7 @@ describe("HostView", () => {
       currentRound: 1,
       scores: { "team-1": 0, "team-2": 0 },
       activeTurn: null,
+      teamNextIndex: { "team-1": 0, "team-2": 0 },
     });
 
     await waitFor(() => expect(screen.getByTestId("game-status")).toBeInTheDocument());
@@ -144,6 +146,7 @@ describe("HostView", () => {
         skipsRemaining: 1,
         promptsRemainingInRound: 5,
       },
+      teamNextIndex: { "team-1": 0, "team-2": 0 },
     });
 
     await waitFor(() => expect(screen.getByTestId("turn-pending")).toHaveTextContent("Aunt Carol"));
@@ -178,6 +181,7 @@ describe("HostView", () => {
         skipsRemaining: 1,
         promptsRemainingInRound: 3,
       },
+      teamNextIndex: { "team-1": 0, "team-2": 0 },
     });
 
     await waitFor(() => expect(screen.getByTestId("turn-in-progress")).toHaveTextContent("Aunt Carol"));
@@ -203,6 +207,7 @@ describe("HostView", () => {
       currentRound: null,
       scores: { "team-1": 10, "team-2": 4 },
       activeTurn: null,
+      teamNextIndex: { "team-1": 0, "team-2": 0 },
     });
 
     await waitFor(() => expect(screen.getByTestId("game-status")).toHaveTextContent("Team 1 wins"));

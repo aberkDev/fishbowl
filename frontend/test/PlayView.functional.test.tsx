@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { PlayView } from "../src/routes/PlayView";
@@ -87,6 +87,8 @@ describe("PlayView", () => {
 
     await waitFor(() => expect(screen.getByTestId("join-team-1")).toBeInTheDocument());
     expect(screen.getByTestId("join-team-2")).toBeInTheDocument();
+    // Small reminder of the room's join code, always visible once in — not part of the join form itself.
+    expect(screen.getByTestId("join-code-footer")).toHaveTextContent("ABCD");
   });
 
   it("lets a joined player submit a prompt and shows the roster's per-player counts", async () => {
@@ -510,6 +512,58 @@ describe("PlayView", () => {
     await waitFor(() => expect(screen.getByTestId("waiting-for-clue-giver")).toHaveTextContent("Uncle Bob"));
     expect(screen.queryByTestId("current-prompt")).not.toBeInTheDocument();
     expect(screen.queryByTestId("start-turn-button")).not.toBeInTheDocument();
+  });
+
+  it("shows each team's turn order in tabs, tagging who's up now and who's up next, and lets you switch tabs", async () => {
+    render(
+      <MemoryRouter>
+        <PlayView />
+      </MemoryRouter>,
+    );
+    await joinThenSetRoster([
+      { playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 },
+      { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-2", promptCount: 3 },
+    ]);
+
+    lastOnMessage?.({
+      type: "room-state",
+      roomId: "room-1",
+      state: {
+        roomId: "room-1",
+        joinCode: "ABCD",
+        status: "in-progress",
+        players: [
+          { playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 },
+          { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-2", promptCount: 3 },
+          { playerId: "player-3", displayName: "Grandpa Joe", teamId: "team-1", promptCount: 3 },
+        ],
+        currentRound: 1,
+        scores: { "team-1": 0, "team-2": 0 },
+        activeTurn: {
+          turnId: "turn-1",
+          round: 1,
+          teamId: "team-1",
+          clueGiverPlayerId: "player-1",
+          startedAt: null,
+          endsAt: null,
+          secondsAllotted: 45,
+          skipsRemaining: 1,
+          promptsRemainingInRound: 5,
+        },
+        teamNextIndex: { "team-1": 0, "team-2": 0 },
+      },
+    });
+
+    // Defaults to my own team's tab (I'm player-1, on team-1).
+    await waitFor(() => expect(screen.getByTestId("team-order-list")).toHaveTextContent("Aunt Carol"));
+    expect(within(screen.getByTestId("team-order-list")).getByText("Aunt Carol (you)")).toBeInTheDocument();
+    expect(screen.getByTestId("order-badge-up-now")).toBeInTheDocument();
+    expect(screen.queryByTestId("order-badge-up-next")).not.toBeInTheDocument(); // only 1 team-1 player is "up" anything right now
+
+    await userEvent.click(screen.getByTestId("team-tab-2"));
+    await waitFor(() => expect(screen.getByTestId("team-order-list")).toHaveTextContent("Uncle Bob"));
+    expect(screen.queryByTestId("order-badge-up-now")).not.toBeInTheDocument(); // it's not team-2's turn
+    expect(screen.getByTestId("order-badge-up-next")).toBeInTheDocument(); // but Uncle Bob is next up for team-2
   });
 
   it("shows final scores and declares a winner once the game is completed", () => {
