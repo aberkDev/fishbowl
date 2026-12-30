@@ -4,13 +4,16 @@ import { resolveJoinCode, submitPrompt } from "../api/client";
 import { connectToRoom, send } from "../ws/socket";
 import { useFishbowlStore } from "../state/store";
 import { useCountdown } from "../hooks/useCountdown";
+import { useRoundPromptFeed, type RoundPromptEntry } from "../hooks/useRoundPromptFeed";
 import { playerName, roundLabel, teamLabel } from "../lib/labels";
 import { computeTeamOrder } from "../lib/teamOrder";
 import { clearPlayerSession, loadPlayerSession, savePlayerSession } from "../state/playerSession";
 import {
+  PROMPT_REACTIONS,
   PROMPTS_PER_PLAYER,
   type ActiveTurnProjection,
   type PlayerProjection,
+  type PromptReaction,
   type ServerToClientMessage,
   type TeamId,
 } from "../../../shared/contracts/wsMessages";
@@ -28,6 +31,54 @@ function JoinCodeFooter({ joinCode }: { joinCode: string | null }): JSX.Element 
     <p className={styles.joinCodeFooter} data-testid="join-code-footer">
       Game code: {joinCode}
     </p>
+  );
+}
+
+/**
+ * The prompts accepted so far *this round* — everyone's, not just the
+ * clue-giver's own — popping up at the bottom of the page as they land,
+ * each with 5 tappable emoji reactions (see PROMPT_REACTIONS). The
+ * reactions are a live, anonymous, uncapped tally for now; a later
+ * "who wrote the best/worst prompt" feature is what they're for, but
+ * nothing computes that yet — see useRoundPromptFeed. Renders nothing
+ * until there's at least one prompt to show.
+ */
+function RoundPromptsFeed({
+  prompts,
+  onReact,
+}: {
+  prompts: RoundPromptEntry[];
+  onReact: (promptId: string, reaction: PromptReaction) => void;
+}): JSX.Element | null {
+  if (prompts.length === 0) return null;
+
+  return (
+    <div className={styles.roundPrompts} data-testid="round-prompts-feed">
+      <p className={styles.roundPromptsHeading}>This round's prompts</p>
+      <ul className={styles.roundPromptsList}>
+        {prompts.map((entry) => (
+          <li key={entry.promptId} className={styles.roundPromptsItem} data-testid={`round-prompt-${entry.promptId}`}>
+            <p className={styles.roundPromptsText}>{entry.text}</p>
+            <div className={styles.reactionRow}>
+              {PROMPT_REACTIONS.map((reaction) => (
+                <button
+                  key={reaction}
+                  type="button"
+                  className={styles.reactionButton}
+                  onClick={() => onReact(entry.promptId, reaction)}
+                  data-testid={`react-${entry.promptId}-${reaction}`}
+                >
+                  <span>{reaction}</span>
+                  {entry.reactionCounts[reaction] > 0 && (
+                    <span className={styles.reactionCount}>{entry.reactionCounts[reaction]}</span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -224,6 +275,10 @@ export function PlayView(): JSX.Element {
   // applaud animation itself only plays on the host's TV.
   const [propsJustSentTo, setPropsJustSentTo] = useState<string | null>(null);
   const propsSentTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The prompts accepted so far this round, plus their live reaction
+  // tallies — see useRoundPromptFeed. Shared with HostView so both
+  // screens always agree on exactly the same list.
+  const { prompts: roundPrompts, handleMessage: handleRoundPromptMessage } = useRoundPromptFeed(currentRound);
   const socketRef = useRef<WebSocket | null>(null);
   const restoreAttempted = useRef(false);
   const secondsRemaining = useCountdown(activeTurn?.endsAt ?? null);
@@ -240,6 +295,9 @@ export function PlayView(): JSX.Element {
 
   /** Shared by the normal join flow and session restore: reacts to the messages every socket can receive regardless of how it was opened. Returns true if it fully handled the message. */
   function handleCommonMessage(message: ServerToClientMessage, socket: WebSocket): boolean {
+    // Doesn't affect this function's own true/false contract below — a
+    // no-op for any message type it doesn't care about.
+    handleRoundPromptMessage(message);
     if (message.type === "room-state") {
       applyRoomState(message.state);
       return true;
@@ -437,6 +495,11 @@ export function PlayView(): JSX.Element {
     propsSentTimeoutRef.current = setTimeout(() => setPropsJustSentTo(null), 1500);
   }
 
+  function onReactToPrompt(promptId: string, reaction: PromptReaction): void {
+    if (!socketRef.current || !roomId) return;
+    send(socketRef.current, { type: "react-to-prompt", roomId, promptId, reaction });
+  }
+
   if (restoring) {
     return (
       <main className={styles.container}>
@@ -595,6 +658,8 @@ export function PlayView(): JSX.Element {
           onToggleExpanded={onToggleExpanded}
           onGiveProps={onGiveProps}
         />
+
+        <RoundPromptsFeed prompts={roundPrompts} onReact={onReactToPrompt} />
 
         <button className={styles.leaveButton} onClick={onLeave} data-testid="leave-button">
           Leave game

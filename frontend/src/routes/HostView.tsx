@@ -4,12 +4,17 @@ import { cancelRoom, createRoom, resolveJoinCode } from "../api/client";
 import { connectToRoomResilient, type ConnectionStatus, type ResilientConnection } from "../ws/socket";
 import { useFishbowlStore } from "../state/store";
 import { useCountdown } from "../hooks/useCountdown";
+import { useRoundPromptFeed } from "../hooks/useRoundPromptFeed";
 import { playerName, roundLabel, teamLabel } from "../lib/labels";
 import { computeTeamOrder } from "../lib/teamOrder";
 import { FishHostDirector } from "../host/FishHostDirector";
 import { startGameShowMusic, stopGameShowMusic } from "../host/gameShowMusic";
+import { cancelSpeech } from "../host/fishVoices";
+import { useFishVoiceStore } from "../host/fishVoiceStore";
+import { useMuteStore } from "../host/muteStore";
 import { generateJoinQrDataUrl } from "../host/joinQrCode";
 import {
+  PROMPT_REACTIONS,
   PROMPTS_PER_PLAYER,
   type ActiveTurnProjection,
   type PlayerProjection,
@@ -61,14 +66,11 @@ export function HostView(): JSX.Element {
   const [showRecoverForm, setShowRecoverForm] = useState(false);
   const [recoverCode, setRecoverCode] = useState("");
   const [recovering, setRecovering] = useState(false);
-  // The prompts correctly guessed so far *this turn* — not part of
-  // RoomStateProjection (that only ever carries the cumulative score),
-  // so this is built up live from "prompt-resolved" broadcasts rather
-  // than read out of the store. Reset below the moment the active
-  // turn's id changes. A host that recovers mid-turn (see onRecover)
-  // won't see anything correctly guessed before it reconnected — only
-  // live broadcasts from here on populate this, by design.
-  const [correctPrompts, setCorrectPrompts] = useState<string[]>([]);
+  // The prompts accepted so far *this round*, plus their live reaction
+  // tallies — see useRoundPromptFeed. A host that recovers mid-round
+  // (see onRecover) won't see anything from before it reconnected —
+  // only live broadcasts from here on populate this, by design.
+  const { prompts: roundPrompts, handleMessage: handleRoundPromptMessage } = useRoundPromptFeed(currentRound);
   // A behind-the-scenes connectivity check: connectToRoomResilient (see
   // ws/socket.ts) watches the socket's close/error events plus a
   // periodic readyState poll, and reconnects on its own the moment
@@ -86,8 +88,9 @@ export function HostView(): JSX.Element {
   const [propsFlood, setPropsFlood] = useState<Record<string, number>>({});
   const propsFloodTimeoutsRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const socketRef = useRef<ResilientConnection | null>(null);
-  const activeTurnIdRef = useRef<string | null>(null);
   const secondsRemaining = useCountdown(activeTurn?.endsAt ?? null);
+  const muted = useMuteStore((s) => s.muted);
+  const toggleMuted = useMuteStore((s) => s.toggleMuted);
 
   function triggerPropsFlood(targetPlayerId: string): void {
     setPropsFlood((prev) => ({ ...prev, [targetPlayerId]: (prev[targetPlayerId] ?? 0) + 1 }));
@@ -103,19 +106,29 @@ export function HostView(): JSX.Element {
     }, 2200);
   }
 
-  useEffect(() => {
-    activeTurnIdRef.current = activeTurn?.turnId ?? null;
-    setCorrectPrompts([]);
-  }, [activeTurn?.turnId]);
+  /** Cuts off the music bed and whatever the fish are saying, immediately — used on recover (never start either while re-attaching) and whenever the game stops being in the lobby (see the status effect below). */
+  function stopAllTalking(): void {
+    stopGameShowMusic();
+    cancelSpeech();
+    useFishVoiceStore.getState().setSpeaking(null);
+  }
 
   useEffect(() => {
     const propsFloodTimeouts = propsFloodTimeoutsRef.current;
     return () => {
       socketRef.current?.close();
-      stopGameShowMusic();
+      stopAllTalking();
       for (const timeout of Object.values(propsFloodTimeouts)) clearTimeout(timeout);
     };
   }, []);
+
+  // Once the game's actually under way (or over), nobody needs the fish
+  // hosts rambling or the waiting-room music bed any more — see
+  // <FishHostDirector /> below, which is only ever mounted during
+  // "lobby" in the first place, so this mainly just covers the music.
+  useEffect(() => {
+    if (status !== "lobby") stopAllTalking();
+  }, [status]);
 
   // Only worth showing while people are still joining — once the game's
   // underway the code's no use to a new scanner, and once it's over
@@ -141,17 +154,18 @@ export function HostView(): JSX.Element {
   /**
    * One handler for every message this screen's socket can receive,
    * shared by onStart and onRecover below. Besides the usual room-state
-   * pushes, this is also where the live "correct prompts this turn"
-   * feed gets built up — "prompt-resolved" broadcasts never land in
-   * RoomStateProjection, only here.
+   * pushes, this is also where the live "accepted this round" prompt
+   * feed (with reactions) and the props-flood animation both get driven
+   * — neither "prompt-resolved"/"prompt-reaction-updated" nor
+   * "props-given" ever land in RoomStateProjection, only here.
    */
   function handleSocketMessage(message: ServerToClientMessage): void {
     if (message.type === "room-state") {
       applyRoomState(message.state);
-    } else if (message.type === "prompt-resolved" && message.outcome === "correct" && message.turnId === activeTurnIdRef.current) {
-      setCorrectPrompts((prev) => [...prev, message.text ?? "(a correct guess)"]);
     } else if (message.type === "props-given") {
       triggerPropsFlood(message.playerId);
+    } else {
+      handleRoundPromptMessage(message);
     }
   }
 
@@ -182,22 +196,23 @@ export function HostView(): JSX.Element {
    * watching WebSocket onStart() does; the very next room-state push
    * brings this screen fully back into whatever state the game's
    * actually in (lobby, mid-round, completed — whatever it was).
+   *
+   * Never starts the music/fish speech itself — recovering is almost
+   * always re-attaching to a game already *in progress* (that's the
+   * whole point of this form), where neither should be playing at all;
+   * stopAllTalking() below covers the rest defensively either way.
    */
   async function onRecover(event: FormEvent): Promise<void> {
     event.preventDefault();
     const code = recoverCode.trim().toUpperCase();
     if (!code) return;
 
-    // Started synchronously, inside this submit handler's own call stack
-    // and before any `await` — browsers only allow audio to start from a
-    // real user gesture like this one.
-    startGameShowMusic();
+    stopAllTalking();
     setError(null);
     setRecovering(true);
     try {
       const resolved = await resolveJoinCode(code);
       if (!resolved) {
-        stopGameShowMusic();
         setError(`No game found with code ${code}.`);
         return;
       }
@@ -254,6 +269,20 @@ export function HostView(): JSX.Element {
       <Suspense fallback={null}>
         <FishbowlScene />
       </Suspense>
+
+      {/* Always present, regardless of what's on screen — the one place
+          to kill the music bed/fish voices instantly without having to
+          find the system volume control on a TV across the room. */}
+      <button
+        type="button"
+        className={styles.muteButton}
+        onClick={toggleMuted}
+        data-testid="mute-button"
+        aria-label={muted ? "Unmute" : "Mute"}
+        aria-pressed={muted}
+      >
+        {muted ? "🔇" : "🔊"}
+      </button>
 
       {!roomId ? (
         <>
@@ -344,12 +373,13 @@ export function HostView(): JSX.Element {
 
           <main className={styles.lobby}>
             {/* Pure side-effect: recites the welcome script through the 3
-                fish, then idle sarcastic chatter — nothing to render here. */}
-            <FishHostDirector />
-            {/* startGameShowMusic() plays for as long as this lobby screen
-                is up (there's no later "round started" phase yet to stop it
-                for — whoever builds that should call stopGameShowMusic()
-                at that transition too, alongside cancel/unmount below). */}
+                fish, then idle sarcastic chatter — nothing to render here.
+                Only mounted during the lobby: once the game's actually
+                under way (or recovered straight into one already under
+                way) it unmounts, which runs its own cleanup and cancels
+                whatever it was saying — see the status effect above too,
+                which also stops the music bed at that same transition. */}
+            {status === "lobby" && <FishHostDirector />}
             {/* Pinned to the very top of the screen for as long as a room
                 exists — the game's title always, and the live countdown
                 front-and-center the moment a turn is actually running
@@ -454,7 +484,7 @@ export function HostView(): JSX.Element {
                 ) : (
                   <>
                     <p className={styles.correctPromptsHeading}>
-                      Correct this turn
+                      Accepted this round
                       {activeTurn.promptsRemainingInRound != null && (
                         <span className={styles.correctPromptsRemaining}>
                           {" "}
@@ -462,17 +492,32 @@ export function HostView(): JSX.Element {
                         </span>
                       )}
                     </p>
-                    {correctPrompts.length === 0 ? (
+                    {roundPrompts.length === 0 ? (
                       <p className={styles.correctPromptsEmpty} data-testid="correct-prompts-empty">
                         Nothing yet…
                       </p>
                     ) : (
                       <ul className={styles.correctPromptsList} data-testid="correct-prompts-list">
-                        {correctPrompts.map((text, index) => (
-                          <li key={index} className={styles.correctPromptsItem}>
-                            {text}
-                          </li>
-                        ))}
+                        {roundPrompts.map((entry) => {
+                          const reacted = PROMPT_REACTIONS.filter((reaction) => entry.reactionCounts[reaction] > 0);
+                          return (
+                            <li key={entry.promptId} className={styles.correctPromptsItem}>
+                              <span className={styles.correctPromptsItemText}>{entry.text}</span>
+                              {reacted.length > 0 && (
+                                <span
+                                  className={styles.correctPromptsItemReactions}
+                                  data-testid={`prompt-reactions-${entry.promptId}`}
+                                >
+                                  {reacted.map((reaction) => (
+                                    <span key={reaction} className={styles.reactionBadge}>
+                                      {reaction} {entry.reactionCounts[reaction]}
+                                    </span>
+                                  ))}
+                                </span>
+                              )}
+                            </li>
+                          );
+                        })}
                       </ul>
                     )}
                   </>

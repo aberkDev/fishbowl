@@ -132,6 +132,11 @@ export async function startGame(roomId: RoomId, playerId: string): Promise<Start
   return "ok";
 }
 
+/** A plain count of this room's append-only event log — see the module comment above. Monotonically increasing, so a client can tell whether it's missed anything since the last snapshot it saw without diffing the snapshot's own contents. */
+export async function getLatestEventNumber(roomId: RoomId): Promise<number> {
+  return collections.events().countDocuments({ roomId });
+}
+
 export async function getRoomState(roomId: RoomId): Promise<RoomStateProjection | null> {
   const room = await collections.rooms().findOne({ roomId, status: { $ne: "cancelled" } });
   if (!room) return null;
@@ -158,6 +163,7 @@ export async function getRoomState(roomId: RoomId): Promise<RoomStateProjection 
       "team-1": (room.team1NextIndex as number | undefined) ?? 0,
       "team-2": (room.team2NextIndex as number | undefined) ?? 0,
     },
+    latestEventNumber: await getLatestEventNumber(roomId),
   };
 }
 

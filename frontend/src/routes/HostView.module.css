@@ -310,6 +310,10 @@
 }
 
 .correctPromptsItem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
   padding: 0.4rem 0.75rem;
   border-radius: 8px;
   background: rgba(255, 215, 122, 0.16);
@@ -317,6 +321,28 @@
   font-size: 1.05rem;
   font-weight: 600;
   animation: correctPromptPopIn 0.25s ease-out;
+}
+
+.correctPromptsItemText {
+  flex: 1;
+}
+
+.correctPromptsItemReactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+/* A prompt's live reaction tally — display-only here (reactions are
+   actually given from a phone, see PlayView.module.css's own
+   .reactionButton); just small pills showing what's rolled in so far. */
+.reactionBadge {
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.3);
+  white-space: nowrap;
 }
 
 @keyframes correctPromptPopIn {
@@ -355,6 +381,35 @@
   50% {
     opacity: 1;
   }
+}
+
+/* Pinned bottom-right for as long as the screen's up — the TV's often
+   across the room, so this needs to be reachable/visible without
+   hunting for a remote. */
+.muteButton {
+  position: fixed;
+  bottom: 1rem;
+  right: 1rem;
+  z-index: 4;
+  width: 3rem;
+  height: 3rem;
+  border: none;
+  border-radius: 50%;
+  background: rgba(20, 30, 45, 0.75);
+  backdrop-filter: blur(4px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform 0.08s ease, background 0.1s ease;
+}
+
+.muteButton:hover {
+  background: rgba(20, 30, 45, 0.9);
+}
+
+.muteButton:active {
+  transform: scale(0.92);
 }
 
 /* Only ever visible while the socket's actually down and being

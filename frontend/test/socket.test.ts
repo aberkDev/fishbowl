@@ -78,4 +78,45 @@ describe("connectToRoomResilient", () => {
 
     connection.close();
   }, 15_000);
+
+  it("reconnects when a status-check-result reports an event number past what the last room-state told it about", async () => {
+    const roomId = "room-stale";
+    mockServer = new Server(`ws://localhost:3000/ws/rooms/${roomId}`);
+
+    let connectionCount = 0;
+    mockServer.on("connection", (serverSocket) => {
+      connectionCount++;
+      const attempt = connectionCount;
+      // The first connection's snapshot claims event #1 — on purpose
+      // stale, to simulate a connection that's silently stopped
+      // receiving broadcasts despite still reporting OPEN. The second
+      // (reconnected) one is answered as fully caught up.
+      serverSocket.send(JSON.stringify({ type: "room-state", roomId, state: { attempt, latestEventNumber: attempt === 1 ? 1 : 5 } }));
+      serverSocket.on("message", (data: unknown) => {
+        const message = JSON.parse(data as string) as { type: string };
+        if (message.type === "status-check") {
+          serverSocket.send(JSON.stringify({ type: "status-check-result", roomId, latestEventNumber: 5 }));
+        }
+      });
+    });
+
+    const received: unknown[] = [];
+    const onMessage = vi.fn((message: unknown) => received.push(message));
+    const onStatusChange = vi.fn();
+
+    const connection = connectToRoomResilient(roomId, onMessage, onStatusChange);
+
+    await vi.waitFor(() => expect(received).toContainEqual({ type: "room-state", roomId, state: { attempt: 1, latestEventNumber: 1 } }));
+
+    // Waits out a real health-check tick (sends status-check), sees the
+    // mismatch (5 > 1), and force-reconnects — all with no server-side
+    // drop and no action from the caller.
+    await vi.waitFor(() => expect(connectionCount).toBe(2), { timeout: 10_000 });
+    await vi.waitFor(() => expect(received).toContainEqual({ type: "room-state", roomId, state: { attempt: 2, latestEventNumber: 5 } }));
+
+    // The internal status-check-result itself never reaches the caller.
+    expect(received.some((m) => (m as { type: string }).type === "status-check-result")).toBe(false);
+
+    connection.close();
+  }, 20_000);
 });

@@ -51,6 +51,12 @@ export function connectToRoomResilient(
   let closedByCaller = false;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let lastStatus: ConnectionStatus | null = null;
+  // Set from every room-state this connection actually applies — compared
+  // against each status-check-result below so a socket that's quietly
+  // stopped receiving broadcasts (readyState still reports OPEN; a
+  // one-way-broken connection, say) gets noticed and reconnected even
+  // though nothing ever fires a close/error event for it.
+  let lastKnownEventNumber: number | null = null;
 
   function setStatus(status: ConnectionStatus): void {
     if (status === lastStatus) return;
@@ -66,9 +72,26 @@ export function connectToRoomResilient(
     }, RECONNECT_DELAY_MS);
   }
 
+  function handleMessage(message: ServerToClientMessage): void {
+    if (message.type === "room-state" && message.state.latestEventNumber !== undefined) {
+      lastKnownEventNumber = message.state.latestEventNumber;
+    }
+    if (message.type === "status-check-result") {
+      // Out of sync — the server's moved on further than the last
+      // room-state we actually got told about. Force a fresh connection
+      // the same way a real drop does; the new one's own room-state push
+      // re-syncs it, same as recovering a dropped connection does.
+      if (lastKnownEventNumber !== null && message.latestEventNumber > lastKnownEventNumber) {
+        socket?.close();
+      }
+      return; // internal-only — the caller never asked for this one
+    }
+    onMessage(message);
+  }
+
   function open(): void {
     if (closedByCaller) return;
-    socket = connectToRoom(roomId, onMessage);
+    socket = connectToRoom(roomId, handleMessage);
     socket.addEventListener("open", () => setStatus("connected"));
     socket.addEventListener("close", () => {
       setStatus("disconnected");
@@ -83,11 +106,12 @@ export function connectToRoomResilient(
 
   const healthCheckTimer = setInterval(() => {
     if (closedByCaller) return;
-    const isHealthy = socket != null && socket.readyState === WebSocket.OPEN;
-    if (!isHealthy) {
+    if (socket == null || socket.readyState !== WebSocket.OPEN) {
       setStatus("disconnected");
       scheduleReconnect();
+      return;
     }
+    send(socket, { type: "status-check", roomId });
   }, HEALTH_CHECK_INTERVAL_MS);
 
   return {

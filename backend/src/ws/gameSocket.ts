@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { WebSocket as Socket } from "ws";
-import type { ClientToServerMessage, ServerToClientMessage } from "../../../shared/contracts/wsMessages.js";
+import type { ClientToServerMessage, PromptReaction, PromptReactionCounts, ServerToClientMessage } from "../../../shared/contracts/wsMessages.js";
+import { PROMPT_REACTIONS } from "../../../shared/contracts/wsMessages.js";
 import { addPlayer, getRoomState, removePlayer, setPlayerTeam, startGame } from "../rooms/roomService.js";
 import { handleTimeout, resolvePrompt, startTurn } from "../rooms/gameEngine.js";
 
@@ -21,6 +22,18 @@ import { handleTimeout, resolvePrompt, startTurn } from "../rooms/gameEngine.js"
  */
 const roomSockets = new Map<string, Set<Socket>>();
 const turnTimers = new Map<string, NodeJS.Timeout>();
+/**
+ * promptId -> that prompt's live reaction tally. In-memory and
+ * per-process, same caveat as roomSockets/turnTimers above — these
+ * counts are a live crowd-reaction cue, not durable game state, so
+ * there's nothing to rebuild after a restart. Keyed by promptId alone
+ * (not also by roomId) since promptIds are already globally unique.
+ */
+const promptReactionCounts = new Map<string, PromptReactionCounts>();
+
+function emptyReactionCounts(): PromptReactionCounts {
+  return Object.fromEntries(PROMPT_REACTIONS.map((reaction) => [reaction, 0])) as PromptReactionCounts;
+}
 
 export async function gameSocketRoutes(app: FastifyInstance): Promise<void> {
   app.get("/ws/rooms/:roomId", { websocket: true }, (socket: Socket, req) => {
@@ -188,6 +201,32 @@ async function handleMessage(roomId: string, socket: Socket, message: ClientToSe
       await broadcastAll(roomId, { type: "props-given", roomId, playerId: message.playerId });
       return;
     }
+    case "react-to-prompt": {
+      // Same lightweight, uncapped, anonymous shape as give-props — just
+      // confirm the room's real, then broadcast the updated tally. Not
+      // tied to a turn or whether that promptId is still "live" in any
+      // way; a stray reaction to an already-stale promptId is harmless.
+      const state = await getRoomState(roomId);
+      if (!state) {
+        send(socket, { type: "error", message: "no such room" });
+        return;
+      }
+      const counts = incrementPromptReaction(message.promptId, message.reaction);
+      await broadcastAll(roomId, { type: "prompt-reaction-updated", roomId, promptId: message.promptId, counts });
+      return;
+    }
+    case "status-check": {
+      // A ping, not a broadcast-worthy action — answered only to the
+      // socket that asked, with the exact same counter room-state
+      // embeds as latestEventNumber, so the two stay comparable.
+      const state = await getRoomState(roomId);
+      if (!state) {
+        send(socket, { type: "error", message: "no such room" });
+        return;
+      }
+      send(socket, { type: "status-check-result", roomId, latestEventNumber: state.latestEventNumber ?? 0 });
+      return;
+    }
     default: {
       // Every real ClientToServerMessage variant is handled above; this is
       // just a defensive net in case a future message type lands here
@@ -247,6 +286,13 @@ function clearTurnTimer(turnId: string): void {
     clearTimeout(existing);
     turnTimers.delete(turnId);
   }
+}
+
+function incrementPromptReaction(promptId: string, reaction: PromptReaction): PromptReactionCounts {
+  const counts = promptReactionCounts.get(promptId) ?? emptyReactionCounts();
+  counts[reaction] += 1;
+  promptReactionCounts.set(promptId, counts);
+  return counts;
 }
 
 async function onTurnTimeout(roomId: string, turnId: string): Promise<void> {

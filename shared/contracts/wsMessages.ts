@@ -42,6 +42,20 @@ export interface PlayerProjection {
 export const PROMPTS_PER_PLAYER = 3;
 
 /**
+ * The fixed set of five reactions a player can leave on any prompt
+ * that's just been accepted this round — a lightweight, anonymous,
+ * uncapped tally (no one-reaction-per-player enforcement, same as
+ * `give-props`) kept purely in the backend's in-memory broadcast state,
+ * not persisted. Each prompt's own `playerId` (already stored durably in
+ * the `prompts` collection — see roomService.ts) is what a later "best/
+ * worst prompt" feature would join these counts against; nothing here
+ * does that joining yet.
+ */
+export const PROMPT_REACTIONS = ["😂", "👍", "👎", "😍", "😴"] as const;
+export type PromptReaction = (typeof PROMPT_REACTIONS)[number];
+export type PromptReactionCounts = Record<PromptReaction, number>;
+
+/**
  * "lobby" until the first-joined player starts the game. "in-progress"
  * for rounds 1-3. "completed" once round 3's prompt pool is exhausted.
  */
@@ -91,6 +105,18 @@ export interface RoomStateProjection {
    * history, just this one pointer per team.
    */
   teamNextIndex: Record<TeamId, number>;
+  /**
+   * How many events this room has recorded so far (a plain count of the
+   * append-only `events` log — see roomService.ts), as of when this
+   * snapshot was built. Optional only so existing test fixtures that
+   * construct a RoomStateProjection by hand don't all need updating —
+   * the real server always sets it. Lets a client that's been pushed
+   * this snapshot recognize, later, whether it's since fallen behind
+   * (see "status-check"/"status-check-result" below and
+   * connectToRoomResilient on the frontend) without needing to diff the
+   * snapshot's own contents.
+   */
+  latestEventNumber?: number;
 }
 
 // ---- Client -> Server ----
@@ -113,7 +139,16 @@ export type ClientToServerMessage =
   // Any player can send this for any other player (or themselves) at any
   // time — a lightweight crowd-reaction, not tied to a turn. Doesn't
   // touch scores itself yet (see props-given below); that's future work.
-  | { type: "give-props"; roomId: RoomId; playerId: PlayerId };
+  | { type: "give-props"; roomId: RoomId; playerId: PlayerId }
+  // Any player can react to any prompt that's been accepted this round,
+  // any number of times — see PROMPT_REACTIONS above.
+  | { type: "react-to-prompt"; roomId: RoomId; promptId: PromptId; reaction: PromptReaction }
+  // A lightweight round-trip ping sent by connectToRoomResilient on a
+  // timer (see frontend/src/ws/socket.ts) — doesn't change anything
+  // itself. Answered with the room's current latestEventNumber so the
+  // sender can tell whether it's quietly fallen behind even though its
+  // socket still looks open, and reconnect to re-sync if so.
+  | { type: "status-check"; roomId: RoomId };
 
 // ---- Server -> Client ----
 
@@ -158,4 +193,11 @@ export type ServerToClientMessage =
   // score or persisted state changes yet. `playerId` is who *received*
   // the props, not who gave them — this is anonymous by design.
   | { type: "props-given"; roomId: RoomId; playerId: PlayerId }
+  // Broadcast to everyone right after a `react-to-prompt` succeeds, with
+  // that prompt's full updated tally (the server is authoritative — a
+  // client never adds reaction counts up itself).
+  | { type: "prompt-reaction-updated"; roomId: RoomId; promptId: PromptId; counts: PromptReactionCounts }
+  // Reply to "status-check", sent only to the socket that asked —
+  // never broadcast.
+  | { type: "status-check-result"; roomId: RoomId; latestEventNumber: number }
   | { type: "error"; message: string };

@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { HostView } from "../src/routes/HostView";
 import { useFishbowlStore } from "../src/state/store";
+import { useMuteStore } from "../src/host/muteStore";
 import { cancelRoom, createRoom, resolveJoinCode } from "../src/api/client";
 import { connectToRoomResilient } from "../src/ws/socket";
 import type { ServerToClientMessage } from "../../shared/contracts/wsMessages";
@@ -64,6 +65,7 @@ describe("HostView", () => {
     });
     startGameShowMusic.mockClear();
     stopGameShowMusic.mockClear();
+    useMuteStore.setState({ muted: false });
     vi.mocked(resolveJoinCode).mockReset();
     vi.mocked(resolveJoinCode).mockResolvedValue(null);
   });
@@ -77,6 +79,26 @@ describe("HostView", () => {
     expect(screen.getByTestId("host-title")).toHaveTextContent("fishbowl");
     expect(screen.getByTestId("start-button")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /sign in with google/i })).not.toBeInTheDocument();
+  });
+
+  it("shows a mute button, always, that toggles its own icon/label on click", async () => {
+    render(
+      <MemoryRouter>
+        <HostView />
+      </MemoryRouter>,
+    );
+
+    const muteButton = screen.getByTestId("mute-button");
+    expect(muteButton).toHaveTextContent("🔊");
+    expect(muteButton).toHaveAttribute("aria-pressed", "false");
+
+    await userEvent.click(muteButton);
+    expect(muteButton).toHaveTextContent("🔇");
+    expect(muteButton).toHaveAttribute("aria-pressed", "true");
+
+    await userEvent.click(muteButton);
+    expect(muteButton).toHaveTextContent("🔊");
+    expect(muteButton).toHaveAttribute("aria-pressed", "false");
   });
 
   it("recovers an existing game by join code, re-attaching this screen without creating a new room", async () => {
@@ -94,7 +116,11 @@ describe("HostView", () => {
     await userEvent.click(screen.getByTestId("recover-submit-button"));
 
     await waitFor(() => expect(resolveJoinCode).toHaveBeenCalledWith("WXYZ"));
-    expect(startGameShowMusic).toHaveBeenCalled();
+    // Recovering never starts the music/fish speech itself — it's almost
+    // always re-attaching to a game already in progress, where neither
+    // should be playing — it only ever stops them, defensively.
+    expect(startGameShowMusic).not.toHaveBeenCalled();
+    expect(stopGameShowMusic).toHaveBeenCalled();
     await waitFor(() => expect(screen.getByTestId("join-code")).toHaveTextContent("WXYZ"));
     expect(screen.getByTestId("roster")).toBeInTheDocument();
     expect(createRoom).not.toHaveBeenCalled();
@@ -411,7 +437,7 @@ describe("HostView", () => {
     expect(screen.getByTestId("correct-prompts-empty")).toBeInTheDocument();
   });
 
-  it("builds up a live list of this turn's correct prompts from prompt-resolved broadcasts, resetting on the next turn", async () => {
+  it("builds up a live list of prompts accepted this round (across turns), with live reaction tallies, resetting on the next round", async () => {
     render(
       <MemoryRouter>
         <HostView />
@@ -453,34 +479,37 @@ describe("HostView", () => {
     send({ type: "prompt-resolved", roomId: "room-1", turnId: "turn-1", promptId: "p1", outcome: "correct", text: "Elephant" });
     // A skip shouldn't show up in the correct-prompts feed at all.
     send({ type: "prompt-resolved", roomId: "room-1", turnId: "turn-1", promptId: "p2", outcome: "skipped" });
-    // Stale/mismatched turnId (e.g. a late message from a just-ended turn) must be ignored too.
-    send({ type: "prompt-resolved", roomId: "room-1", turnId: "some-other-turn", promptId: "p3", outcome: "correct", text: "Should not appear" });
-    send({ type: "prompt-resolved", roomId: "room-1", turnId: "turn-1", promptId: "p4", outcome: "correct", text: "Giraffe" });
+    // A different turn within the *same* round still counts — this feed
+    // is round-scoped, not turn-scoped.
+    send({ type: "prompt-resolved", roomId: "room-1", turnId: "turn-2", promptId: "p4", outcome: "correct", text: "Giraffe" });
+    send({ type: "prompt-reaction-updated", roomId: "room-1", promptId: "p1", counts: { "😂": 2, "👍": 1, "👎": 0, "😍": 0, "😴": 0 } });
 
     await waitFor(() => expect(screen.getByTestId("correct-prompts-list")).toHaveTextContent("Elephant"));
     const list = screen.getByTestId("correct-prompts-list");
     expect(list).toHaveTextContent("Giraffe");
-    expect(list).not.toHaveTextContent("Should not appear");
     expect(screen.queryByTestId("correct-prompts-empty")).not.toBeInTheDocument();
+    expect(screen.getByTestId("prompt-reactions-p1")).toHaveTextContent("😂 2");
+    expect(screen.getByTestId("prompt-reactions-p1")).toHaveTextContent("👍 1");
+    expect(screen.queryByTestId("prompt-reactions-p4")).not.toBeInTheDocument(); // nothing reacted to yet
 
-    // A new turn starting (different turnId) clears the feed again.
+    // The next round starting (currentRound changes) clears the feed.
     useFishbowlStore.getState().applyRoomState({
       roomId: "room-1",
       joinCode: "ABCD",
       status: "in-progress",
       players: [{ playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 }],
-      currentRound: 1,
+      currentRound: 2,
       scores: { "team-1": 2, "team-2": 0 },
       activeTurn: {
-        turnId: "turn-2",
-        round: 1,
+        turnId: "turn-3",
+        round: 2,
         teamId: "team-2",
         clueGiverPlayerId: "player-2",
         startedAt: null,
         endsAt: null,
         secondsAllotted: 45,
         skipsRemaining: 1,
-        promptsRemainingInRound: 1,
+        promptsRemainingInRound: 10,
       },
       teamNextIndex: { "team-1": 0, "team-2": 0 },
     });

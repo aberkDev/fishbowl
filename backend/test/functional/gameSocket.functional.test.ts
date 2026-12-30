@@ -104,6 +104,7 @@ describe("WS /ws/rooms/:roomId", () => {
         scores: { "team-1": 0, "team-2": 0 },
         activeTurn: null,
         teamNextIndex: { "team-1": 0, "team-2": 0 },
+        latestEventNumber: expect.any(Number),
       },
     });
 
@@ -351,6 +352,121 @@ describe("WS /ws/rooms/:roomId", () => {
     await nextMessage(socket); // the connect-time "no such room" error
 
     socket.send(JSON.stringify({ type: "give-props", roomId: "no-such-room", playerId: "whoever" }));
+
+    const reply = await nextMessage(socket);
+    expect(reply).toEqual({ type: "error", message: "no such room" });
+    socket.close();
+  });
+
+  it("broadcasts prompt-reaction-updated with an accumulating tally, to every socket", async () => {
+    const { roomId } = await createRoom("Host");
+    const socket = connect(roomId);
+    await open(socket);
+    await expectInitialSnapshot(socket, roomId, 0);
+
+    const watcherSocket = connect(roomId);
+    await open(watcherSocket);
+    await expectInitialSnapshot(watcherSocket, roomId, 0);
+
+    socket.send(JSON.stringify({ type: "react-to-prompt", roomId, promptId: "prompt-1", reaction: "😂" }));
+    expect(await nextMessage(socket)).toEqual({
+      type: "prompt-reaction-updated",
+      roomId,
+      promptId: "prompt-1",
+      counts: { "😂": 1, "👍": 0, "👎": 0, "😍": 0, "😴": 0 },
+    });
+    expect(await nextMessage(watcherSocket)).toEqual({
+      type: "prompt-reaction-updated",
+      roomId,
+      promptId: "prompt-1",
+      counts: { "😂": 1, "👍": 0, "👎": 0, "😍": 0, "😴": 0 },
+    });
+
+    // A second reaction (even a different emoji, even from a different
+    // socket) adds to the same tally rather than replacing it.
+    watcherSocket.send(JSON.stringify({ type: "react-to-prompt", roomId, promptId: "prompt-1", reaction: "👍" }));
+    expect(await nextMessage(socket)).toEqual({
+      type: "prompt-reaction-updated",
+      roomId,
+      promptId: "prompt-1",
+      counts: { "😂": 1, "👍": 1, "👎": 0, "😍": 0, "😴": 0 },
+    });
+
+    socket.close();
+    watcherSocket.close();
+  });
+
+  it("errors reacting to a prompt in a room that doesn't exist", async () => {
+    const socket = connect("no-such-room");
+    await open(socket);
+    await nextMessage(socket); // the connect-time "no such room" error
+
+    socket.send(JSON.stringify({ type: "react-to-prompt", roomId: "no-such-room", promptId: "prompt-1", reaction: "😂" }));
+
+    const reply = await nextMessage(socket);
+    expect(reply).toEqual({ type: "error", message: "no such room" });
+    socket.close();
+  });
+
+  it("answers status-check with the room's current latestEventNumber, to just that socket, without broadcasting anything to a watcher", async () => {
+    const { roomId } = await createRoom("Host");
+    const socket = connect(roomId);
+    await open(socket);
+    await expectInitialSnapshot(socket, roomId, 0);
+
+    const watcherSocket = connect(roomId);
+    await open(watcherSocket);
+    await expectInitialSnapshot(watcherSocket, roomId, 0);
+
+    socket.send(JSON.stringify({ type: "status-check", roomId }));
+    const reply = await nextMessage(socket);
+    expect(reply.type).toBe("status-check-result");
+    if (reply.type === "status-check-result") {
+      expect(reply.roomId).toBe(roomId);
+      expect(reply.latestEventNumber).toBeGreaterThan(0); // at least "room-created" by now
+    }
+
+    // Confirm the watcher got nothing from that — the next thing it
+    // actually does receive is this unrelated broadcast, not a leaked
+    // status-check-result.
+    watcherSocket.send(JSON.stringify({ type: "react-to-prompt", roomId, promptId: "prompt-1", reaction: "😂" }));
+    const watcherNext = await nextMessage(watcherSocket);
+    expect(watcherNext.type).toBe("prompt-reaction-updated");
+
+    socket.close();
+    watcherSocket.close();
+  });
+
+  it("the latestEventNumber a status-check reports goes up after a real action, and room-state carries the same number", async () => {
+    const { roomId } = await createRoom("Host");
+    const socket = connect(roomId);
+    await open(socket);
+    await expectInitialSnapshot(socket, roomId, 0);
+
+    socket.send(JSON.stringify({ type: "status-check", roomId }));
+    const before = await nextMessage(socket);
+    if (before.type !== "status-check-result") throw new Error("expected status-check-result");
+
+    socket.send(JSON.stringify({ type: "join-room", roomId, displayName: "A Player" }));
+    await nextMessage(socket); // "joined"
+    const roomState = await nextMessage(socket);
+    if (roomState.type !== "room-state") throw new Error("expected room-state");
+    expect(roomState.state.latestEventNumber).toBeGreaterThan(before.latestEventNumber);
+
+    socket.send(JSON.stringify({ type: "status-check", roomId }));
+    const after = await nextMessage(socket);
+    if (after.type !== "status-check-result") throw new Error("expected status-check-result");
+    expect(after.latestEventNumber).toBe(roomState.state.latestEventNumber);
+
+    socket.close();
+  });
+
+  it("errors a status-check for a room that doesn't exist", async () => {
+    const socket = connect("no-such-room");
+    await open(socket);
+    await nextMessage(socket); // the connect-time "no such room" error
+
+    socket.send(JSON.stringify({ type: "status-check", roomId: "no-such-room" }));
 
     const reply = await nextMessage(socket);
     expect(reply).toEqual({ type: "error", message: "no such room" });

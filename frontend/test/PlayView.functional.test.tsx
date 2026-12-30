@@ -665,6 +665,91 @@ describe("PlayView", () => {
     expect(send).toHaveBeenCalledWith(expect.anything(), { type: "give-props", roomId: "room-1", playerId: "player-2" });
   });
 
+  it("shows prompts accepted this round with live reaction tallies, lets you react, and resets on the next round", async () => {
+    render(
+      <MemoryRouter>
+        <PlayView />
+      </MemoryRouter>,
+    );
+    await joinThenSetRoster([{ playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 }]);
+
+    lastOnMessage?.({
+      type: "room-state",
+      roomId: "room-1",
+      state: {
+        roomId: "room-1",
+        joinCode: "ABCD",
+        status: "in-progress",
+        players: [{ playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 }],
+        currentRound: 1,
+        scores: { "team-1": 0, "team-2": 0 },
+        activeTurn: {
+          turnId: "turn-1",
+          round: 1,
+          teamId: "team-1",
+          clueGiverPlayerId: "player-1",
+          startedAt: null,
+          endsAt: null,
+          secondsAllotted: 45,
+          skipsRemaining: 1,
+          promptsRemainingInRound: 5,
+        },
+        teamNextIndex: { "team-1": 0 },
+      },
+    });
+
+    // Settle the in-progress render (and the hook's own currentRound-change
+    // reset effect) before sending anything else — otherwise that reset
+    // effect can fire after the next message's update, wiping it out.
+    await waitFor(() => expect(screen.getByTestId("team-order-list")).toBeInTheDocument());
+
+    // Nothing's been accepted yet — the feed doesn't render at all.
+    expect(screen.queryByTestId("round-prompts-feed")).not.toBeInTheDocument();
+
+    lastOnMessage?.({ type: "prompt-resolved", roomId: "room-1", turnId: "turn-1", promptId: "p1", outcome: "correct", text: "Elephant" });
+
+    await waitFor(() => expect(screen.getByTestId("round-prompt-p1")).toHaveTextContent("Elephant"));
+    expect(screen.queryByTestId("react-p1-😂")).not.toHaveTextContent(/\d/); // no count shown yet
+
+    await userEvent.click(screen.getByTestId("react-p1-😂"));
+    expect(send).toHaveBeenCalledWith(expect.anything(), { type: "react-to-prompt", roomId: "room-1", promptId: "p1", reaction: "😂" });
+
+    lastOnMessage?.({
+      type: "prompt-reaction-updated",
+      roomId: "room-1",
+      promptId: "p1",
+      counts: { "😂": 1, "👍": 0, "👎": 0, "😍": 0, "😴": 0 },
+    });
+    await waitFor(() => expect(screen.getByTestId("react-p1-😂")).toHaveTextContent("1"));
+
+    // A new round resets the feed, same as the host screen.
+    lastOnMessage?.({
+      type: "room-state",
+      roomId: "room-1",
+      state: {
+        roomId: "room-1",
+        joinCode: "ABCD",
+        status: "in-progress",
+        players: [{ playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 }],
+        currentRound: 2,
+        scores: { "team-1": 1, "team-2": 0 },
+        activeTurn: {
+          turnId: "turn-2",
+          round: 2,
+          teamId: "team-1",
+          clueGiverPlayerId: "player-1",
+          startedAt: null,
+          endsAt: null,
+          secondsAllotted: 45,
+          skipsRemaining: 1,
+          promptsRemainingInRound: 5,
+        },
+        teamNextIndex: { "team-1": 0 },
+      },
+    });
+    await waitFor(() => expect(screen.queryByTestId("round-prompts-feed")).not.toBeInTheDocument());
+  });
+
   it("shows final scores and declares a winner once the game is completed", () => {
     useFishbowlStore.setState({
       roomId: "room-1",

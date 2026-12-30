@@ -1,5 +1,6 @@
 import { getSharedAudioContext } from "./audioContext";
 import { useFishVoiceStore } from "./fishVoiceStore";
+import { useMuteStore } from "./muteStore";
 
 /**
  * Plays an audio URL (a synthesized fish line's object URL — see
@@ -19,6 +20,10 @@ export async function playAudioUrl(url: string): Promise<boolean> {
   if (typeof Audio === "undefined") return false;
 
   const audio = new Audio(url);
+  audio.volume = useMuteStore.getState().muted ? 0 : 1;
+  const unsubscribeMute = useMuteStore.subscribe((state) => {
+    audio.volume = state.muted ? 0 : 1;
+  });
   currentAudio = audio;
   const ctx = getSharedAudioContext();
 
@@ -59,6 +64,7 @@ export async function playAudioUrl(url: string): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     const settle = (played: boolean): void => {
       stopSampling();
+      unsubscribeMute();
       if (currentAudio === audio) currentAudio = null;
       if (settleCurrent === settle) settleCurrent = null;
       resolve(played);
