@@ -1,6 +1,6 @@
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { cancelRoom, createRoom } from "../api/client";
+import { cancelRoom, createRoom, resolveJoinCode } from "../api/client";
 import { connectToRoom } from "../ws/socket";
 import { useFishbowlStore } from "../state/store";
 import { useCountdown } from "../hooks/useCountdown";
@@ -57,6 +57,9 @@ export function HostView(): JSX.Element {
   const [starting, setStarting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [joinQrDataUrl, setJoinQrDataUrl] = useState<string | null>(null);
+  const [showRecoverForm, setShowRecoverForm] = useState(false);
+  const [recoverCode, setRecoverCode] = useState("");
+  const [recovering, setRecovering] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);
   const secondsRemaining = useCountdown(activeTurn?.endsAt ?? null);
 
@@ -108,6 +111,47 @@ export function HostView(): JSX.Element {
     }
   }
 
+  /**
+   * Re-attaches this screen to an already-existing room by its join
+   * code, instead of creating a new one — for when the host's browser
+   * reloaded or crashed mid-game. Reuses the same join-code lookup a
+   * phone uses to join (GET /rooms/by-code), then just opens the same
+   * watching WebSocket onStart() does; the very next room-state push
+   * brings this screen fully back into whatever state the game's
+   * actually in (lobby, mid-round, completed — whatever it was).
+   */
+  async function onRecover(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    const code = recoverCode.trim().toUpperCase();
+    if (!code) return;
+
+    // Started synchronously, inside this submit handler's own call stack
+    // and before any `await` — browsers only allow audio to start from a
+    // real user gesture like this one.
+    startGameShowMusic();
+    setError(null);
+    setRecovering(true);
+    try {
+      const resolved = await resolveJoinCode(code);
+      if (!resolved) {
+        stopGameShowMusic();
+        setError(`No game found with code ${code}.`);
+        return;
+      }
+      setRoom(resolved.roomId, code);
+      socketRef.current = connectToRoom(resolved.roomId, (message) => {
+        if (message.type === "room-state") applyRoomState(message.state);
+      });
+      setShowRecoverForm(false);
+      setRecoverCode("");
+    } catch (err) {
+      stopGameShowMusic();
+      setError(`Could not recover that game: ${String(err)}`);
+    } finally {
+      setRecovering(false);
+    }
+  }
+
   async function onCancel(): Promise<void> {
     if (!roomId) return;
     setCancelling(true);
@@ -134,20 +178,69 @@ export function HostView(): JSX.Element {
       </Suspense>
 
       {!roomId ? (
-        <main className={styles.titleScreen}>
-          <h1 className={styles.bigTitle} data-testid="host-title">
-            fishbowl
-          </h1>
-          <p className={styles.tagline}>the party game that lives in a fishbowl</p>
-          <button className={styles.startButton} onClick={onStart} disabled={starting} data-testid="start-button">
-            {starting ? "Starting…" : "Start"}
-          </button>
-          {error && (
-            <p className={styles.result} data-testid="host-error">
-              {error}
-            </p>
-          )}
-        </main>
+        <>
+          <main className={styles.titleScreen}>
+            <h1 className={styles.bigTitle} data-testid="host-title">
+              fishbowl
+            </h1>
+            <p className={styles.tagline}>the party game that lives in a fishbowl</p>
+            <button className={styles.startButton} onClick={onStart} disabled={starting} data-testid="start-button">
+              {starting ? "Starting…" : "Start"}
+            </button>
+            {error && (
+              <p className={styles.result} data-testid="host-error">
+                {error}
+              </p>
+            )}
+          </main>
+
+          {/* Tucked into the corner, out of the way of the Start button —
+              this is a recovery path (browser reload/crash mid-game), not
+              part of the normal happy path. */}
+          <div className={styles.recoverWidget}>
+            {!showRecoverForm ? (
+              <button
+                className={styles.recoverLink}
+                onClick={() => setShowRecoverForm(true)}
+                data-testid="recover-game-link"
+              >
+                Recovering a game in progress?
+              </button>
+            ) : (
+              <form className={styles.recoverForm} onSubmit={onRecover} data-testid="recover-game-form">
+                <input
+                  className={styles.recoverCodeInput}
+                  value={recoverCode}
+                  onChange={(e) => setRecoverCode(e.target.value)}
+                  placeholder="Game code"
+                  maxLength={12}
+                  autoFocus
+                  data-testid="recover-code-input"
+                />
+                <button
+                  type="submit"
+                  className={styles.recoverSubmitButton}
+                  disabled={recovering || !recoverCode.trim()}
+                  data-testid="recover-submit-button"
+                >
+                  {recovering ? "Looking…" : "Resume"}
+                </button>
+                <button
+                  type="button"
+                  className={styles.recoverCancelButton}
+                  onClick={() => {
+                    setShowRecoverForm(false);
+                    setRecoverCode("");
+                    setError(null);
+                  }}
+                  data-testid="recover-close-button"
+                >
+                  ✕
+                </button>
+              </form>
+            )}
+          </div>
+        </>
       ) : (
         <div data-testid="roster">
           <TeamPanel

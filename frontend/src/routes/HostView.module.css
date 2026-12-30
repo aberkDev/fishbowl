@@ -444,3 +444,81 @@
   font-size: 0.85rem;
   opacity: 0.8;
 }
+
+/* A quiet recovery path for a reloaded/crashed host browser — tucked
+   into the same corner Cancel game lives in once a room exists (the two
+   never show at once, since one's pre-room and the other's post-room). */
+.recoverWidget {
+  position: fixed;
+  bottom: 1rem;
+  left: 1rem;
+  z-index: 1;
+}
+
+.recoverLink {
+  font: inherit;
+  font-size: 0.8rem;
+  color: #bfe3ff;
+  opacity: 0.7;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+  text-decoration: underline;
+  transition: opacity 0.15s ease;
+}
+
+.recoverLink:hover {
+  opacity: 1;
+}
+
+.recoverForm {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  background: rgba(10, 26, 41, 0.85);
+  padding: 0.5rem 0.6rem;
+  border-radius: 10px;
+  backdrop-filter: blur(4px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+}
+
+.recoverCodeInput {
+  font: inherit;
+  font-size: 0.85rem;
+  width: 6.5rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(255, 246, 230, 0.95);
+  color: #1c3a52;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+
+.recoverSubmitButton,
+.recoverCancelButton {
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.3rem 0.7rem;
+  border-radius: 6px;
+  border: none;
+  cursor: pointer;
+}
+
+.recoverSubmitButton {
+  background: #ffd77a;
+  color: #1c3a52;
+}
+
+.recoverSubmitButton:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.recoverCancelButton {
+  background: rgba(255, 255, 255, 0.15);
+  color: #fff6e6;
+  padding: 0.3rem 0.55rem;
+}

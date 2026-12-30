@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { HostView } from "../src/routes/HostView";
 import { useFishbowlStore } from "../src/state/store";
-import { cancelRoom } from "../src/api/client";
+import { cancelRoom, createRoom, resolveJoinCode } from "../src/api/client";
 
 // The 3D backdrop needs a real WebGL context — stubbed here for the same
 // reason as other components; see src/three/** coverage exclude notes.
@@ -36,6 +36,7 @@ vi.mock("../src/host/gameShowMusic", () => ({ startGameShowMusic, stopGameShowMu
 vi.mock("../src/api/client", () => ({
   createRoom: vi.fn(async () => ({ roomId: "room-1", joinCode: "ABCD" })),
   cancelRoom: vi.fn(async () => undefined),
+  resolveJoinCode: vi.fn(async () => null),
 }));
 
 // connectToRoom opens a real WebSocket — not available/needed for this
@@ -60,6 +61,8 @@ describe("HostView", () => {
     });
     startGameShowMusic.mockClear();
     stopGameShowMusic.mockClear();
+    vi.mocked(resolveJoinCode).mockReset();
+    vi.mocked(resolveJoinCode).mockResolvedValue(null);
   });
 
   it("shows a title screen with a Start button before a room exists", () => {
@@ -71,6 +74,59 @@ describe("HostView", () => {
     expect(screen.getByTestId("host-title")).toHaveTextContent("fishbowl");
     expect(screen.getByTestId("start-button")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /sign in with google/i })).not.toBeInTheDocument();
+  });
+
+  it("recovers an existing game by join code, re-attaching this screen without creating a new room", async () => {
+    vi.mocked(resolveJoinCode).mockResolvedValueOnce({ roomId: "room-99" });
+    render(
+      <MemoryRouter>
+        <HostView />
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByTestId("recover-game-form")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("recover-game-link"));
+
+    await userEvent.type(screen.getByTestId("recover-code-input"), "wxyz");
+    await userEvent.click(screen.getByTestId("recover-submit-button"));
+
+    await waitFor(() => expect(resolveJoinCode).toHaveBeenCalledWith("WXYZ"));
+    expect(startGameShowMusic).toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByTestId("join-code")).toHaveTextContent("WXYZ"));
+    expect(screen.getByTestId("roster")).toBeInTheDocument();
+    expect(createRoom).not.toHaveBeenCalled();
+  });
+
+  it("shows an error and doesn't start music if the recovery code doesn't match any room", async () => {
+    vi.mocked(resolveJoinCode).mockResolvedValueOnce(null);
+    render(
+      <MemoryRouter>
+        <HostView />
+      </MemoryRouter>,
+    );
+
+    await userEvent.click(screen.getByTestId("recover-game-link"));
+    await userEvent.type(screen.getByTestId("recover-code-input"), "NOPE");
+    await userEvent.click(screen.getByTestId("recover-submit-button"));
+
+    await waitFor(() => expect(screen.getByTestId("host-error")).toHaveTextContent("NOPE"));
+    expect(screen.getByTestId("start-button")).toBeInTheDocument(); // still on the title screen
+    expect(stopGameShowMusic).toHaveBeenCalled();
+  });
+
+  it("lets the recovery form be dismissed without submitting anything", async () => {
+    render(
+      <MemoryRouter>
+        <HostView />
+      </MemoryRouter>,
+    );
+
+    await userEvent.click(screen.getByTestId("recover-game-link"));
+    expect(screen.getByTestId("recover-game-form")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("recover-close-button"));
+    expect(screen.queryByTestId("recover-game-form")).not.toBeInTheDocument();
+    expect(resolveJoinCode).not.toHaveBeenCalled();
   });
 
   it("creates a room and shows the join code + roster once Start is clicked", async () => {
