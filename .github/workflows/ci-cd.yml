@@ -106,22 +106,45 @@ jobs:
     needs: [backend-test, frontend-test]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # needed to mint the OIDC token Workload Identity Federation exchanges for a GCP access token
+    outputs:
+      image: ${{ steps.image-tag.outputs.image }}
     steps:
       - uses: actions/checkout@v4
+      - id: auth
+        name: Authenticate to GCP (keyless, via Workload Identity Federation)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+      - name: Log in to Artifact Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ vars.GCP_REGION }}-docker.pkg.dev
+          username: oauth2accesstoken
+          password: ${{ steps.auth.outputs.access_token }}
+      - id: image-tag
+        run: echo "image=${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.GCP_ARTIFACT_REPO }}/fishbowl:${{ github.sha }}" >> "$GITHUB_OUTPUT"
       - name: Build image
-        run: docker build -t "$IMAGE" .
-        env:
-          # PLACEHOLDER: replace with the real container registry URL
-          IMAGE: PLACEHOLDER_REGISTRY/fishbowl:${{ github.sha }}
+        run: docker build -t "${{ steps.image-tag.outputs.image }}" .
       - name: Push image
-        run: echo "PLACEHOLDER - authenticate to registry and docker push $IMAGE"
+        run: docker push "${{ steps.image-tag.outputs.image }}"
 
+  # deploy-dev/qa/prod are still placeholders, deliberately: Cloud Run
+  # deployment needs a few other pieces that don't exist yet (a
+  # production MongoDB, the real Google OAuth client, Grafana Cloud for
+  # observability). Wiring deploy-cloudrun before those exist would just
+  # trade this pipeline's current failure for a new one — these three
+  # jobs get filled in once each of those pieces actually lands.
   deploy-dev:
     needs: push-image
     runs-on: ubuntu-latest
     environment: dev
     steps:
-      - run: echo "PLACEHOLDER - deploy to Cloud Run (DEV), service name/project ID TBD"
+      - run: 'echo "PLACEHOLDER - deploy to Cloud Run (DEV): image ${{ needs.push-image.outputs.image }}, waiting on a production MongoDB/OAuth client/Grafana endpoint"'
 
   integration-tests:
     needs: deploy-dev
