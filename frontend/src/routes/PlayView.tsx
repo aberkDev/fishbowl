@@ -150,7 +150,9 @@ export function PlayView(): JSX.Element {
     applyRoomState,
     leaveRoom,
   } = useFishbowlStore();
-  const [codeInput, setCodeInput] = useState("");
+  // Prefills from a scanned host-screen QR code's ?code= param (see
+  // host/joinQrCode.ts) — all that's left to do then is type a name.
+  const [codeInput, setCodeInput] = useState(() => new URLSearchParams(window.location.search).get("code") ?? "");
   const [nameInput, setNameInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [joining, setJoining] = useState(false);

@@ -118,9 +118,31 @@
 }
 
 .hint {
-  margin: 0.5rem 0 2rem;
+  margin: 0.5rem 0 1.25rem;
   color: #fff6e6;
   text-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+
+.joinQr {
+  margin: 0 0 2rem;
+}
+
+.joinQr img {
+  display: block;
+  margin: 0 auto;
+  width: 160px;
+  height: 160px;
+  border-radius: 12px;
+  padding: 8px;
+  background: #fff6e6;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+}
+
+.joinQrHint {
+  margin: 0.5rem 0 0;
+  font-size: 0.85rem;
+  color: rgba(255, 246, 230, 0.75);
+  font-style: italic;
 }
 
 .turnStatus {

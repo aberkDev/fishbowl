@@ -20,6 +20,13 @@ vi.mock("../src/host/FishHostDirector", () => ({
   FishHostDirector: () => null,
 }));
 
+// Real QR generation is covered by joinQrCode's own unit tests — stubbed
+// here so this file isn't waiting on (or coupled to) the qrcode library's
+// own async encoding timing.
+vi.mock("../src/host/joinQrCode", () => ({
+  generateJoinQrDataUrl: vi.fn(async (origin: string, joinCode: string) => `data:image/png;base64,FAKE(${origin}/play?code=${joinCode})`),
+}));
+
 const { startGameShowMusic, stopGameShowMusic } = vi.hoisted(() => ({
   startGameShowMusic: vi.fn(),
   stopGameShowMusic: vi.fn(),
@@ -77,6 +84,32 @@ describe("HostView", () => {
     await waitFor(() => expect(screen.getByTestId("join-code")).toHaveTextContent("ABCD"));
     expect(screen.getByTestId("roster")).toBeInTheDocument();
     expect(startGameShowMusic).toHaveBeenCalled();
+  });
+
+  it("shows a scannable join QR code while people are joining, pointing at /play?code=<the join code>", async () => {
+    render(
+      <MemoryRouter>
+        <HostView />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByTestId("start-button"));
+
+    await waitFor(() => expect(screen.getByTestId("join-qr-code")).toBeInTheDocument());
+    expect(screen.getByTestId("join-qr-code")).toHaveAttribute("src", expect.stringContaining("/play?code=ABCD"));
+
+    useFishbowlStore.getState().applyRoomState({
+      roomId: "room-1",
+      joinCode: "ABCD",
+      status: "in-progress",
+      players: [],
+      currentRound: 1,
+      scores: { "team-1": 0, "team-2": 0 },
+      activeTurn: null,
+      teamNextIndex: { "team-1": 0, "team-2": 0 },
+    });
+
+    // No point scanning to join a game that's already started.
+    await waitFor(() => expect(screen.queryByTestId("join-qr-code")).not.toBeInTheDocument());
   });
 
   it("cancels the game and returns to the title screen", async () => {

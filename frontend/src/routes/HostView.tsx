@@ -7,6 +7,7 @@ import { useCountdown } from "../hooks/useCountdown";
 import { playerName, roundLabel, teamLabel } from "../lib/labels";
 import { FishHostDirector } from "../host/FishHostDirector";
 import { startGameShowMusic, stopGameShowMusic } from "../host/gameShowMusic";
+import { generateJoinQrDataUrl } from "../host/joinQrCode";
 import { PROMPTS_PER_PLAYER, type PlayerProjection, type TeamId } from "../../../shared/contracts/wsMessages";
 import styles from "./HostView.module.css";
 
@@ -35,6 +36,7 @@ export function HostView(): JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [joinQrDataUrl, setJoinQrDataUrl] = useState<string | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const secondsRemaining = useCountdown(activeTurn?.endsAt ?? null);
 
@@ -44,6 +46,27 @@ export function HostView(): JSX.Element {
       stopGameShowMusic();
     };
   }, []);
+
+  // Only worth showing while people are still joining — once the game's
+  // underway the code's no use to a new scanner, and once it's over
+  // there's no lobby to join either.
+  useEffect(() => {
+    if (!joinCode || status !== "lobby") {
+      setJoinQrDataUrl(null);
+      return;
+    }
+    let cancelled = false;
+    generateJoinQrDataUrl(window.location.origin, joinCode)
+      .then((dataUrl) => {
+        if (!cancelled) setJoinQrDataUrl(dataUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setJoinQrDataUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [joinCode, status]);
 
   async function onStart(): Promise<void> {
     // Started synchronously, inside this click handler's own call stack
@@ -119,7 +142,15 @@ export function HostView(): JSX.Element {
             Join code <strong data-testid="join-code">{joinCode}</strong>
           </p>
           {status === "lobby" && (
-            <p className={styles.hint}>Open the player view on your phone and enter this code to join.</p>
+            <>
+              <p className={styles.hint}>Open the player view on your phone and enter this code to join.</p>
+              {joinQrDataUrl && (
+                <div className={styles.joinQr}>
+                  <img src={joinQrDataUrl} alt={`QR code to join with code ${joinCode}`} data-testid="join-qr-code" />
+                  <p className={styles.joinQrHint}>...or just scan to join</p>
+                </div>
+              )}
+            </>
           )}
           {status === "completed" && (
             <div data-testid="game-status" className={styles.turnStatus}>

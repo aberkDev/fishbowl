@@ -58,6 +58,20 @@ describe("PlayView", () => {
     expect(screen.getByTestId("display-name-input")).toBeInTheDocument();
   });
 
+  it("prefills the join code from a scanned QR code's ?code= query param", () => {
+    window.history.pushState({}, "", "/play?code=ABCD");
+    try {
+      render(
+        <MemoryRouter>
+          <PlayView />
+        </MemoryRouter>,
+      );
+      expect(screen.getByTestId("join-code-input")).toHaveValue("ABCD");
+    } finally {
+      window.history.pushState({}, "", "/play"); // leave no trace for later tests
+    }
+  });
+
   it("shows an error for an unknown join code", async () => {
     render(
       <MemoryRouter>
