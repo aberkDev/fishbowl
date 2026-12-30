@@ -222,6 +222,7 @@ describe("HostView", () => {
 
     await waitFor(() => expect(screen.getByTestId("game-status")).toBeInTheDocument());
     expect(screen.getByTestId("waiting-for-turn")).toBeInTheDocument();
+    expect(screen.queryByTestId("countdown")).not.toBeInTheDocument();
   });
 
   it("shows the round, score, and pending clue-giver by name — never any prompt text", async () => {
@@ -257,6 +258,9 @@ describe("HostView", () => {
     await waitFor(() => expect(screen.getByTestId("turn-pending")).toHaveTextContent("Aunt Carol"));
     expect(screen.getByText("Round 1 — Taboo")).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/elephant|prompt text/i);
+    // Nothing's actually ticking yet — the big top-center timer only
+    // shows up once the clue-giver has started their turn.
+    expect(screen.queryByTestId("countdown")).not.toBeInTheDocument();
   });
 
   it("shows a live countdown and prompts-remaining count once a turn has started", async () => {

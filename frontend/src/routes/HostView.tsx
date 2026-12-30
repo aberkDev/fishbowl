@@ -24,6 +24,9 @@ const FishbowlScene = lazy(() =>
   import("../three/FishbowlScene").then((m) => ({ default: m.FishbowlScene })),
 );
 
+/** Under this many seconds left, the big top-center timer turns urgent (red + pulsing) rather than its normal calm gold. */
+const URGENT_SECONDS = 10;
+
 /**
  * The TV host view (`/host`) — the "main screen" everyone in the room
  * looks at. Fullscreen fishbowl animation as a backdrop throughout;
@@ -166,7 +169,26 @@ export function HostView(): JSX.Element {
                 is up (there's no later "round started" phase yet to stop it
                 for — whoever builds that should call stopGameShowMusic()
                 at that transition too, alongside cancel/unmount below). */}
-            <h1 className={styles.lobbyTitle}>fishbowl</h1>
+            {/* Pinned to the very top of the screen for as long as a room
+                exists — the game's title always, and the live countdown
+                front-and-center the moment a turn is actually running
+                (not during "about to start" — nothing's ticking yet). */}
+            <div className={styles.topBar}>
+              <h1 className={styles.lobbyTitle}>fishbowl</h1>
+              {status === "in-progress" && activeTurn?.startedAt != null && (
+                <div
+                  className={
+                    (secondsRemaining ?? activeTurn.secondsAllotted) <= URGENT_SECONDS
+                      ? `${styles.bigTimer} ${styles.bigTimerUrgent}`
+                      : styles.bigTimer
+                  }
+                  data-testid="countdown"
+                >
+                  <span className={styles.bigTimerValue}>{secondsRemaining ?? activeTurn.secondsAllotted}</span>
+                  <span className={styles.bigTimerUnit}>sec</span>
+                </div>
+              )}
+            </div>
             <p className={styles.joinCode}>
               Join code <strong data-testid="join-code">{joinCode}</strong>
             </p>
@@ -217,7 +239,6 @@ export function HostView(): JSX.Element {
                 ) : (
                   <p data-testid="turn-in-progress">
                     {playerName(players, activeTurn.clueGiverPlayerId)} ({teamLabel(activeTurn.teamId)}) —{" "}
-                    <strong data-testid="countdown">{secondsRemaining ?? activeTurn.secondsAllotted}s</strong> left,{" "}
                     {activeTurn.promptsRemainingInRound} prompt{activeTurn.promptsRemainingInRound === 1 ? "" : "s"} left this round.
                   </p>
                 )}
