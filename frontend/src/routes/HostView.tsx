@@ -171,6 +171,22 @@ export function HostView(): JSX.Element {
 
   const byTeam = (teamId: TeamId | null): PlayerProjection[] => players.filter((p) => p.teamId === teamId);
 
+  /**
+   * Whoever's up right after the current turn — always the *other* team
+   * from whoever's clue-giving now (teams strictly alternate every turn;
+   * see gameEngine.ts), at that team's own next-up rotation position.
+   * Same computeTeamOrder logic the side panels' own "Up next" badge
+   * uses, so this banner and the panels never disagree.
+   */
+  function upNextPlayer(turn: ActiveTurnProjection): PlayerProjection | null {
+    const otherTeamId: TeamId = turn.teamId === "team-1" ? "team-2" : "team-1";
+    const order = computeTeamOrder(players, otherTeamId, teamNextIndex[otherTeamId], turn);
+    return order.find((entry) => entry.isUpNext)?.player ?? null;
+  }
+
+  const nextUpPlayer = activeTurn ? upNextPlayer(activeTurn) : null;
+  const nextUpTeamId: TeamId | null = activeTurn ? (activeTurn.teamId === "team-1" ? "team-2" : "team-1") : null;
+
   return (
     <>
       <Suspense fallback={null}>
@@ -279,6 +295,24 @@ export function HostView(): JSX.Element {
                 >
                   <span className={styles.bigTimerValue}>{secondsRemaining ?? activeTurn.secondsAllotted}</span>
                   <span className={styles.bigTimerUnit}>sec</span>
+                </div>
+              )}
+              {/* Who's up (even before they've hit Start) and who's up
+                  right after them — the same info the side panels tag
+                  with these badges, surfaced here too since it's easy to
+                  miss across the room on a big screen. */}
+              {status === "in-progress" && activeTurn && (
+                <div className={styles.upNowBanner} data-testid="up-now-banner">
+                  <p className={styles.upNowLine}>
+                    <span className={styles.teamPanelBadgeNow}>Up now</span>
+                    {playerName(players, activeTurn.clueGiverPlayerId)} ({teamLabel(activeTurn.teamId)})
+                  </p>
+                  {nextUpPlayer && (
+                    <p className={styles.upNextLine}>
+                      <span className={styles.teamPanelBadgeNext}>Up next</span>
+                      {nextUpPlayer.displayName} ({teamLabel(nextUpTeamId)})
+                    </p>
+                  )}
                 </div>
               )}
             </div>

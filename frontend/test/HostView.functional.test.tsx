@@ -279,6 +279,7 @@ describe("HostView", () => {
     await waitFor(() => expect(screen.getByTestId("game-status")).toBeInTheDocument());
     expect(screen.getByTestId("waiting-for-turn")).toBeInTheDocument();
     expect(screen.queryByTestId("countdown")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("up-now-banner")).not.toBeInTheDocument();
   });
 
   it("shows the round, score, and pending clue-giver by name — never any prompt text", async () => {
@@ -353,6 +354,55 @@ describe("HostView", () => {
     expect(screen.getByTestId("turn-in-progress")).toHaveTextContent("3 prompts left");
     expect(screen.getByTestId("countdown")).toBeInTheDocument();
     expect(screen.getByTestId("scoreboard")).toHaveTextContent("Team 1: 2");
+    expect(screen.getByTestId("up-now-banner")).toHaveTextContent("Aunt Carol");
+  });
+
+  it("shows who's up now and who's up next, right under the timer, once a turn is active", async () => {
+    render(
+      <MemoryRouter>
+        <HostView />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByTestId("start-button"));
+    await waitFor(() => expect(screen.getByTestId("join-code")).toHaveTextContent("ABCD"));
+
+    useFishbowlStore.getState().applyRoomState({
+      roomId: "room-1",
+      joinCode: "ABCD",
+      status: "in-progress",
+      players: [
+        { playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 },
+        { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-2", promptCount: 3 },
+        { playerId: "player-3", displayName: "Grandpa Joe", teamId: "team-2", promptCount: 3 },
+      ],
+      currentRound: 1,
+      scores: { "team-1": 2, "team-2": 1 },
+      activeTurn: {
+        turnId: "turn-1",
+        round: 1,
+        teamId: "team-1",
+        clueGiverPlayerId: "player-1",
+        startedAt: null,
+        endsAt: null,
+        secondsAllotted: 45,
+        skipsRemaining: 1,
+        promptsRemainingInRound: 7,
+      },
+      // team-2's next index of 1 means "Grandpa Joe" (the second-joined
+      // team-2 player) is up for them next, not "Uncle Bob".
+      teamNextIndex: { "team-1": 0, "team-2": 1 },
+    });
+
+    await waitFor(() => expect(screen.getByTestId("up-now-banner")).toHaveTextContent("Aunt Carol"));
+    const banner = screen.getByTestId("up-now-banner");
+    expect(banner).toHaveTextContent("Aunt Carol");
+    expect(banner).toHaveTextContent("Team 1");
+    expect(banner).toHaveTextContent("Grandpa Joe");
+    expect(banner).toHaveTextContent("Team 2");
+    expect(banner).not.toHaveTextContent("Uncle Bob");
+    // Shown as soon as the turn's assigned, even before the clue-giver
+    // has tapped Start — there's no countdown yet, but there is a turn.
+    expect(screen.queryByTestId("countdown")).not.toBeInTheDocument();
   });
 
   it("shows final results once the game is completed", async () => {
