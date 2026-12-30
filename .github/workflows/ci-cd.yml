@@ -133,35 +133,48 @@ jobs:
       - name: Push image
         run: docker push "${{ steps.image-tag.outputs.image }}"
 
-  # deploy-dev/qa/prod are still placeholders, deliberately: Cloud Run
-  # deployment needs a few other pieces that don't exist yet (a
-  # production MongoDB, the real Google OAuth client, Grafana Cloud for
-  # observability). Wiring deploy-cloudrun before those exist would just
-  # trade this pipeline's current failure for a new one — these three
-  # jobs get filled in once each of those pieces actually lands.
-  deploy-dev:
+  # Single environment, deliberately: this is a one-night personal
+  # project with one real audience (the actual party), not a product
+  # with a real DEV/QA/PROD promotion need. No Playwright/API-journey
+  # suite is wired in yet either — PLACEHOLDER below until that lands.
+  deploy:
     needs: push-image
     runs-on: ubuntu-latest
-    environment: dev
+    environment: production
+    permissions:
+      contents: read
+      id-token: write # needed to mint the OIDC token Workload Identity Federation exchanges for a GCP access token
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
     steps:
-      - run: 'echo "PLACEHOLDER - deploy to Cloud Run (DEV): image ${{ needs.push-image.outputs.image }}, waiting on a production MongoDB/OAuth client/Grafana endpoint"'
+      - id: auth
+        name: Authenticate to GCP (keyless, via Workload Identity Federation)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      - id: deploy
+        name: Deploy to Cloud Run
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: fishbowl
+          region: ${{ vars.GCP_REGION }}
+          image: ${{ needs.push-image.outputs.image }}
+          # auth-disabled stays on until a real Google OAuth client
+          # exists (see FOUNDATION-PLAN.md section 11) — host auth runs
+          # on the stub identity until then, same as local dev.
+          env_vars: |
+            NODE_ENV=production
+            DEPLOYMENT_ENVIRONMENT=production
+            FEATURE_FLAGS_ENABLED=hello-world-greeting,auth-disabled
+          secrets: |
+            MONGODB_URI=MONGODB_URI:latest
+          flags: >-
+            --allow-unauthenticated
+            --service-account=${{ vars.GCP_RUNTIME_SERVICE_ACCOUNT }}
 
   integration-tests:
-    needs: deploy-dev
+    needs: deploy
     runs-on: ubuntu-latest
     steps:
-      - run: echo "PLACEHOLDER - run Playwright user-journey suite (/host + /play) against DEV"
-
-  deploy-qa:
-    needs: integration-tests
-    runs-on: ubuntu-latest
-    environment: qa
-    steps:
-      - run: echo "PLACEHOLDER - promote DEV image to QA (manual approval gate via GitHub environment protection rules)"
-
-  deploy-prod:
-    needs: deploy-qa
-    runs-on: ubuntu-latest
-    environment: prod
-    steps:
-      - run: echo "PLACEHOLDER - progressive rollout to PROD on Cloud Run (e.g. traffic splitting)"
+      - run: 'echo "PLACEHOLDER - run Playwright user-journey suite (/host + /play) against ${{ needs.deploy.outputs.url }}"'

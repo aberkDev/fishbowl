@@ -1,8 +1,8 @@
 # Foundation Plan — fishbowl
 
-Status: **CONFIRMED and scaffolded.** `git init` done locally. GitHub remote creation, Google Cloud
-OAuth client, and Grafana Cloud account are still outstanding and need the user directly — see
-section 11.
+Status: **Deployed.** Live on Cloud Run (single environment, no DEV/QA/PROD chain — see section 2 and
+section 11) at every push to `main` that passes CI. The Google OAuth client and Grafana Cloud account
+are still outstanding and need the user directly — see section 11.
 
 ## 1. Goal, audience, platform
 
@@ -25,7 +25,7 @@ section 11.
 | Integration platforms | None — confirmed no external integrations needed (no SMS/email/payments/etc.) |
 | Repo layout | Single monorepo, one top-level dir per component: `frontend/`, `backend/`, each independently buildable/testable |
 | Deployable unit | **Single container** (repo-root `Dockerfile`) — the Fastify backend serves the built frontend's static files directly (see `backend/src/app.ts`'s `registerFrontend`), rather than running a separate nginx container for it. Revisited after the initial two-container scaffold; chosen for simplicity at this project's scale (one Cloud Run service, no CORS/cross-origin-WS config to get right). `frontend/` and `backend/` remain independently *buildable/testable* in CI — only the deployable artifact is combined. Local dev is unaffected: Vite's dev server still runs separately for fast reload. |
-| CI/CD pipeline | **Single workflow** (`.github/workflows/ci-cd.yml`) — backend and frontend each get their own lint/test/coverage job, feeding one combined build-and-deploy pipeline for the single container above. Every test run publishes a readable, per-test-case listing (name + pass/fail) to the GitHub Actions job summary and Checks tab via JUnit output, not just a pass/fail count. |
+| CI/CD pipeline | **Single workflow** (`.github/workflows/ci-cd.yml`) — backend and frontend each get their own lint/test/coverage job, feeding one combined build-and-deploy pipeline for the single container above. Every test run publishes a readable, per-test-case listing (name + pass/fail) to the GitHub Actions job summary and Checks tab via JUnit output, not just a pass/fail count. Deploys to **one Cloud Run environment** (`fishbowl`, `us-central1`) on every push to `main` — the user deliberately chose this over a DEV→QA→PROD chain, since this is a one-night personal project with one real audience. GCP auth is keyless (Workload Identity Federation); the app's own runtime identity (`fishbowl-runtime`) is a separate, minimal service account that can only read its own `MONGODB_URI` secret. |
 
 ## 3. Test strategy
 
@@ -98,16 +98,32 @@ for the monorepo, committed to a local git repo (branch `main`). Resolved during
   dev (`tsx`) or in tests (vitest's own transform), which is exactly why it went unnoticed until this
   container was actually run end to end. Fixed with `shared/package.json` (`{"type": "module"}`).
 
+**Resolved since:**
+
+- **GitHub remote** — created (`github.com/aberkDev/fishbowl`, public), authenticated via `gh auth
+  login`, all commits pushed.
+- **Google Cloud project** — `fishbowl-519321` created by the user. Artifact Registry repo `fishbowl`
+  (region `us-central1`), a `github-actions-deployer` service account authenticating keylessly via
+  Workload Identity Federation (scoped to only this GitHub repo), and a minimal `fishbowl-runtime`
+  service account (just `roles/secretmanager.secretAccessor` on its own secret) are all live.
+- **Production MongoDB** — the user is reusing an existing Atlas cluster from another project, under
+  its own `fishbowl` database name (kept distinct from that other project's database on purpose).
+  The connection string lives only in GCP Secret Manager as `MONGODB_URI`; it was never typed into
+  this chat, a GitHub secret, or committed anywhere.
+- **Deployment, single environment** — the user deliberately chose one Cloud Run service (`fishbowl`),
+  not a DEV→QA→PROD chain: this is a one-night personal project with one real audience, not a product
+  needing staged promotion. `.github/workflows/ci-cd.yml`'s `deploy` job deploys straight to it on
+  every push to `main`, gated only by the `backend-test`/`frontend-test`/`push-image` jobs passing.
+
 Still genuinely blocked on the user's own accounts/credentials (cannot be done by the agent):
 
-- **GitHub remote.** `gh` is installed but not authenticated. Needs the user to run `gh auth login`
-  (interactive) themselves. The agent will ask again, specifically, before running `gh repo create`
-  or pushing — that step doesn't happen just because other work continues.
 - **Google Cloud OAuth client** for "Sign in with Google" — needs the user's Google account access
-  in Google Cloud Console. `GOOGLE_OAUTH_CLIENT_ID` / `VITE_GOOGLE_CLIENT_ID` are marked
-  `PLACEHOLDER_...` in both `.env.example` files until this exists.
+  in Google Cloud Console. `GOOGLE_OAUTH_CLIENT_ID` / `VITE_GOOGLE_CLIENT_ID` stay `PLACEHOLDER_...`
+  in both `.env.example` files, and the deployed service runs with the `auth-disabled` feature flag
+  on (host auth uses its stub identity) until this exists.
 - **Grafana Cloud free-tier account** for observability — needs the user's signup.
-  `OTEL_EXPORTER_OTLP_ENDPOINT` points at `localhost` until this exists.
+  `OTEL_EXPORTER_OTLP_ENDPOINT` points at `localhost` until this exists; the deployed service isn't
+  exporting telemetry anywhere real yet.
 
 Everything else — REST/WebSocket contract, self-hosted Swagger docs, host-auth gating (proven to
 return 401 without a token), the feature-flag seam (proven to gate `/hello`'s response), all three
