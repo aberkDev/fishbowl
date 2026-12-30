@@ -2,23 +2,25 @@ import type { FastifyInstance } from "fastify";
 import type { WebSocket as Socket } from "ws";
 import type { ClientToServerMessage, ServerToClientMessage } from "../../../shared/contracts/wsMessages.js";
 import { addPlayer, getRoomState, removePlayer, setPlayerTeam, startGame } from "../rooms/roomService.js";
+import { handleTimeout, resolvePrompt, startTurn } from "../rooms/gameEngine.js";
 
 /**
  * Realtime channel: one room per socket group, broadcasting live state and
  * relaying in-turn actions. See shared/contracts/wsMessages.ts for the
  * message contract.
  *
- * `join-room`/`join-team` are real (persisted via rooms/roomService.ts,
- * broadcast to every socket currently in that room). The in-game turn
- * messages are still NOT_IMPLEMENTED — the actual round-by-round game
- * hasn't been built yet.
- *
  * The room->sockets registry below is in-memory and per-process by
  * design: it's connection state (you can't persist an open socket to
  * Mongo), rebuilt as clients reconnect if the process restarts — the
- * durable roster itself lives in Mongo via roomService, not here.
+ * durable roster and round/turn state itself lives in Mongo via
+ * roomService/gameEngine, not here. The per-turn wall-clock timers below
+ * are the one piece of real game state that *does* only live here
+ * in-memory (you can't persist a running setTimeout) — a backend restart
+ * mid-turn would need a client to nudge things along again; that's a
+ * known gap, not attempted here.
  */
 const roomSockets = new Map<string, Set<Socket>>();
+const turnTimers = new Map<string, NodeJS.Timeout>();
 
 export async function gameSocketRoutes(app: FastifyInstance): Promise<void> {
   app.get("/ws/rooms/:roomId", { websocket: true }, (socket: Socket, req) => {
@@ -102,12 +104,139 @@ async function handleMessage(roomId: string, socket: Socket, message: ClientToSe
         send(socket, { type: "error", message: "only the first player to join can start the game" });
         return;
       }
+      if (result === "teams-incomplete") {
+        send(socket, { type: "error", message: "both teams need at least one player before starting" });
+        return;
+      }
       await broadcastRoomState(roomId);
       return;
     }
-    default:
-      send(socket, { type: "error", message: `NOT_IMPLEMENTED: ${message.type}` });
+    case "start-turn": {
+      const result = await startTurn(roomId, message.playerId);
+      if (!result.ok) {
+        send(socket, { type: "error", message: startTurnErrorMessage(result.reason) });
+        return;
+      }
+
+      // The prompt text goes out only to the clue-giver's own socket —
+      // the one that just asked to start this turn.
+      send(socket, { type: "your-prompt", roomId, turnId: result.turnId, promptId: result.promptId, text: result.promptText });
+
+      await broadcastAll(roomId, {
+        type: "turn-started",
+        roomId,
+        turnId: result.turnId,
+        round: result.round,
+        teamId: result.teamId,
+        clueGiverPlayerId: result.clueGiverPlayerId,
+        endsAt: result.endsAt.toISOString(),
+        secondsAllotted: result.secondsAllotted,
+      });
+      scheduleTurnTimer(roomId, result.turnId, result.secondsAllotted);
+      await broadcastRoomState(roomId);
+      return;
+    }
+    case "mark-correct":
+    case "mark-skip": {
+      const outcome = message.type === "mark-correct" ? "correct" : "skipped";
+      const result = await resolvePrompt(roomId, message.playerId, message.turnId, outcome);
+      if (!result.ok) {
+        send(socket, { type: "error", message: resolveErrorMessage(result.reason) });
+        return;
+      }
+
+      await broadcastAll(roomId, {
+        type: "prompt-resolved",
+        roomId,
+        turnId: message.turnId,
+        promptId: result.promptId,
+        outcome: result.outcome,
+        text: result.outcome === "correct" ? result.promptText : undefined,
+      });
+
+      if (result.nextPrompt) {
+        send(socket, { type: "your-prompt", roomId, turnId: message.turnId, promptId: result.nextPrompt.promptId, text: result.nextPrompt.text });
+      }
+
+      if (result.roundEnded !== null) {
+        clearTurnTimer(message.turnId);
+        await broadcastAll(roomId, { type: "turn-ended", roomId, turnId: message.turnId, reason: "round-complete" });
+        await broadcastAll(roomId, { type: "round-ended", roomId, round: result.roundEnded });
+        if (result.gameEnded) {
+          await broadcastAll(roomId, { type: "game-ended", roomId });
+        }
+      }
+
+      await broadcastRoomState(roomId);
+      return;
+    }
+    default: {
+      // Every real ClientToServerMessage variant is handled above; this is
+      // just a defensive net in case a future message type lands here
+      // before its handler does.
+      const unexpected = message as { type?: string };
+      send(socket, { type: "error", message: `NOT_IMPLEMENTED: ${unexpected.type ?? "unknown"}` });
+    }
   }
+}
+
+function startTurnErrorMessage(reason: "no-active-turn" | "not-your-turn" | "already-started"): string {
+  switch (reason) {
+    case "no-active-turn":
+      return "there's no turn waiting to start";
+    case "not-your-turn":
+      return "it's not your turn";
+    case "already-started":
+      return "that turn has already started";
+  }
+}
+
+function resolveErrorMessage(
+  reason: "no-active-turn" | "not-your-turn" | "not-started" | "no-current-prompt" | "no-skips-left",
+): string {
+  switch (reason) {
+    case "no-active-turn":
+      return "there's no active turn";
+    case "not-your-turn":
+      return "it's not your turn";
+    case "not-started":
+      return "that turn hasn't started yet";
+    case "no-current-prompt":
+      return "no current prompt to resolve";
+    case "no-skips-left":
+      return "no skips left this turn";
+  }
+}
+
+/** The real delay before a turn's timer fires — shrinkable in tests via TURN_TIMER_TEST_MS so a test doesn't have to wait out a real 45-second turn. Production always uses the turn's actual allotted seconds. */
+function turnTimerDelayMs(secondsAllotted: number): number {
+  const override = process.env.TURN_TIMER_TEST_MS;
+  return override ? Number(override) : secondsAllotted * 1000;
+}
+
+function scheduleTurnTimer(roomId: string, turnId: string, secondsAllotted: number): void {
+  clearTurnTimer(turnId);
+  const timer = setTimeout(() => {
+    turnTimers.delete(turnId);
+    onTurnTimeout(roomId, turnId).catch((err) => console.error("turn timeout handling failed", err));
+  }, turnTimerDelayMs(secondsAllotted));
+  turnTimers.set(turnId, timer);
+}
+
+function clearTurnTimer(turnId: string): void {
+  const existing = turnTimers.get(turnId);
+  if (existing) {
+    clearTimeout(existing);
+    turnTimers.delete(turnId);
+  }
+}
+
+async function onTurnTimeout(roomId: string, turnId: string): Promise<void> {
+  const result = await handleTimeout(roomId, turnId);
+  if (result.stale) return; // this turn already ended some other way before its clock ran out
+
+  await broadcastAll(roomId, { type: "turn-ended", roomId, turnId, reason: "timeout" });
+  await broadcastRoomState(roomId);
 }
 
 function joinRoom(roomId: string, socket: Socket): void {
@@ -128,11 +257,15 @@ export async function broadcastRoomState(roomId: string): Promise<void> {
   const state = await getRoomState(roomId);
   if (!state) return;
 
+  await broadcastAll(roomId, { type: "room-state", roomId, state });
+}
+
+async function broadcastAll(roomId: string, message: ServerToClientMessage): Promise<void> {
   const sockets = roomSockets.get(roomId);
   if (!sockets) return;
 
   for (const socket of sockets) {
-    send(socket, { type: "room-state", roomId, state });
+    send(socket, message);
   }
 }
 

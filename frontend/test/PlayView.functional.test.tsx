@@ -34,7 +34,16 @@ vi.mock("../src/ws/socket", () => ({
 
 describe("PlayView", () => {
   afterEach(() => {
-    useFishbowlStore.setState({ roomId: null, joinCode: null, playerId: null, players: [], status: "lobby" });
+    useFishbowlStore.setState({
+      roomId: null,
+      joinCode: null,
+      playerId: null,
+      players: [],
+      status: "lobby",
+      currentRound: null,
+      scores: { "team-1": 0, "team-2": 0 },
+      activeTurn: null,
+    });
     sessionStorage.clear();
     vi.clearAllMocks(); // clears call history only — vi.fn()'s own mocked implementations above are untouched
   });
@@ -198,7 +207,11 @@ describe("PlayView", () => {
       state: {
         roomId: "room-1",
         joinCode: "ABCD",
+        status: "lobby",
         players: [{ playerId: "player-1", displayName: "Aunt Carol", teamId: null, promptCount: 1 }],
+        currentRound: null,
+        scores: { "team-1": 0, "team-2": 0 },
+        activeTurn: null,
       },
     });
 
@@ -218,7 +231,15 @@ describe("PlayView", () => {
     lastOnMessage?.({
       type: "room-state",
       roomId: "room-1",
-      state: { roomId: "room-1", joinCode: "ABCD", players: [] },
+      state: {
+        roomId: "room-1",
+        joinCode: "ABCD",
+        status: "lobby",
+        players: [],
+        currentRound: null,
+        scores: { "team-1": 0, "team-2": 0 },
+        activeTurn: null,
+      },
     });
 
     await waitFor(() => expect(screen.getByTestId("join-code-input")).toBeInTheDocument());
@@ -246,7 +267,19 @@ describe("PlayView", () => {
     await userEvent.type(screen.getByTestId("display-name-input"), "Aunt Carol");
     await userEvent.click(screen.getByTestId("join-button"));
     lastOnMessage?.({ type: "joined", roomId: "room-1", playerId: "player-1" });
-    lastOnMessage?.({ type: "room-state", roomId: "room-1", state: { roomId: "room-1", joinCode: "ABCD", status: "lobby", players } });
+    lastOnMessage?.({
+      type: "room-state",
+      roomId: "room-1",
+      state: {
+        roomId: "room-1",
+        joinCode: "ABCD",
+        status: "lobby",
+        players,
+        currentRound: null,
+        scores: { "team-1": 0, "team-2": 0 },
+        activeTurn: null,
+      },
+    });
     await waitFor(() => expect(screen.getByTestId("join-team-1")).toBeInTheDocument());
   }
 
@@ -321,6 +354,9 @@ describe("PlayView", () => {
       playerId: "player-1",
       status: "in-progress",
       players: [{ playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 }],
+      currentRound: 1,
+      scores: { "team-1": 0, "team-2": 0 },
+      activeTurn: null,
     });
 
     render(
@@ -329,10 +365,174 @@ describe("PlayView", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByTestId("game-started")).toBeInTheDocument();
+    expect(screen.getByTestId("round-label")).toHaveTextContent("Round 1");
+    expect(screen.getByTestId("waiting-for-turn")).toBeInTheDocument();
     expect(screen.queryByTestId("join-team-1")).not.toBeInTheDocument();
     expect(screen.queryByTestId("start-game-button")).not.toBeInTheDocument();
     expect(screen.getByTestId("leave-button")).toBeInTheDocument();
+  });
+
+  it("shows a Start button for the designated clue-giver before their turn starts, and sends start-turn on click", async () => {
+    render(
+      <MemoryRouter>
+        <PlayView />
+      </MemoryRouter>,
+    );
+    await joinThenSetRoster([
+      { playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 },
+      { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-2", promptCount: 3 },
+    ]);
+
+    lastOnMessage?.({
+      type: "room-state",
+      roomId: "room-1",
+      state: {
+        roomId: "room-1",
+        joinCode: "ABCD",
+        status: "in-progress",
+        players: [
+          { playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 },
+          { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-2", promptCount: 3 },
+        ],
+        currentRound: 1,
+        scores: { "team-1": 0, "team-2": 0 },
+        activeTurn: {
+          turnId: "turn-1",
+          round: 1,
+          teamId: "team-1",
+          clueGiverPlayerId: "player-1",
+          startedAt: null,
+          endsAt: null,
+          secondsAllotted: 45,
+          skipsRemaining: 1,
+          promptsRemainingInRound: 5,
+        },
+      },
+    });
+
+    await waitFor(() => expect(screen.getByTestId("start-turn-button")).toBeInTheDocument());
+    await userEvent.click(screen.getByTestId("start-turn-button"));
+
+    expect(send).toHaveBeenCalledWith(expect.anything(), { type: "start-turn", roomId: "room-1", playerId: "player-1" });
+  });
+
+  it("reveals the private prompt, a live countdown, and Got it!/Skip once my turn has started", async () => {
+    render(
+      <MemoryRouter>
+        <PlayView />
+      </MemoryRouter>,
+    );
+    await joinThenSetRoster([{ playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 }]);
+
+    lastOnMessage?.({
+      type: "room-state",
+      roomId: "room-1",
+      state: {
+        roomId: "room-1",
+        joinCode: "ABCD",
+        status: "in-progress",
+        players: [{ playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 }],
+        currentRound: 1,
+        scores: { "team-1": 0, "team-2": 0 },
+        activeTurn: {
+          turnId: "turn-1",
+          round: 1,
+          teamId: "team-1",
+          clueGiverPlayerId: "player-1",
+          startedAt: new Date().toISOString(),
+          endsAt: new Date(Date.now() + 45_000).toISOString(),
+          secondsAllotted: 45,
+          skipsRemaining: 1,
+          promptsRemainingInRound: 5,
+        },
+      },
+    });
+    lastOnMessage?.({ type: "your-prompt", roomId: "room-1", turnId: "turn-1", promptId: "prompt-1", text: "Elephant" });
+
+    await waitFor(() => expect(screen.getByTestId("current-prompt")).toHaveTextContent("Elephant"));
+    expect(screen.getByTestId("countdown")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("got-it-button"));
+    expect(send).toHaveBeenCalledWith(expect.anything(), {
+      type: "mark-correct",
+      roomId: "room-1",
+      playerId: "player-1",
+      turnId: "turn-1",
+    });
+
+    await userEvent.click(screen.getByTestId("skip-button"));
+    expect(send).toHaveBeenCalledWith(expect.anything(), {
+      type: "mark-skip",
+      roomId: "room-1",
+      playerId: "player-1",
+      turnId: "turn-1",
+    });
+  });
+
+  it("shows who's up without revealing any prompt when it's someone else's turn", async () => {
+    render(
+      <MemoryRouter>
+        <PlayView />
+      </MemoryRouter>,
+    );
+    await joinThenSetRoster([
+      { playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 },
+      { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-2", promptCount: 3 },
+    ]);
+
+    lastOnMessage?.({
+      type: "room-state",
+      roomId: "room-1",
+      state: {
+        roomId: "room-1",
+        joinCode: "ABCD",
+        status: "in-progress",
+        players: [
+          { playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 },
+          { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-2", promptCount: 3 },
+        ],
+        currentRound: 1,
+        scores: { "team-1": 0, "team-2": 0 },
+        activeTurn: {
+          turnId: "turn-1",
+          round: 1,
+          teamId: "team-2",
+          clueGiverPlayerId: "player-2",
+          startedAt: null,
+          endsAt: null,
+          secondsAllotted: 45,
+          skipsRemaining: 1,
+          promptsRemainingInRound: 5,
+        },
+      },
+    });
+
+    await waitFor(() => expect(screen.getByTestId("waiting-for-clue-giver")).toHaveTextContent("Uncle Bob"));
+    expect(screen.queryByTestId("current-prompt")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("start-turn-button")).not.toBeInTheDocument();
+  });
+
+  it("shows final scores and declares a winner once the game is completed", () => {
+    useFishbowlStore.setState({
+      roomId: "room-1",
+      joinCode: "ABCD",
+      playerId: "player-1",
+      status: "completed",
+      players: [{ playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 }],
+      currentRound: null,
+      scores: { "team-1": 7, "team-2": 5 },
+      activeTurn: null,
+    });
+
+    render(
+      <MemoryRouter>
+        <PlayView />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId("game-over")).toHaveTextContent("Team 1 wins!");
+    expect(screen.getByTestId("final-scores")).toHaveTextContent("Team 1: 7");
+    expect(screen.getByTestId("final-scores")).toHaveTextContent("Team 2: 5");
   });
 
   it("includes a manual switch-to-host link", () => {

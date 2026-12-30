@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import { resolveJoinCode, submitPrompt } from "../api/client";
 import { connectToRoom, send } from "../ws/socket";
 import { useFishbowlStore } from "../state/store";
+import { useCountdown } from "../hooks/useCountdown";
+import { playerName, roundLabel, teamLabel } from "../lib/labels";
 import { clearPlayerSession, loadPlayerSession, savePlayerSession } from "../state/playerSession";
 import { PROMPTS_PER_PLAYER, type ServerToClientMessage, type TeamId } from "../../../shared/contracts/wsMessages";
 import styles from "./PlayView.module.css";
@@ -21,7 +23,8 @@ const RESTORE_TIMEOUT_MS = 5000;
  * player is still in it.
  */
 export function PlayView(): JSX.Element {
-  const { roomId, playerId, players, status, setRoom, setPlayerId, applyRoomState, leaveRoom } = useFishbowlStore();
+  const { roomId, playerId, players, status, currentRound, scores, activeTurn, setRoom, setPlayerId, applyRoomState, leaveRoom } =
+    useFishbowlStore();
   const [codeInput, setCodeInput] = useState("");
   const [nameInput, setNameInput] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -30,13 +33,26 @@ export function PlayView(): JSX.Element {
   const [promptInput, setPromptInput] = useState("");
   const [promptError, setPromptError] = useState<string | null>(null);
   const [submittingPrompt, setSubmittingPrompt] = useState(false);
+  // The current prompt's text is only ever known here, privately — see
+  // the "your-prompt" handling below — never put into the shared store,
+  // which every client (including teammates and the TV) also reads.
+  const [currentPrompt, setCurrentPrompt] = useState<{ turnId: string; promptId: string; text: string } | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const restoreAttempted = useRef(false);
+  const secondsRemaining = useCountdown(activeTurn?.endsAt ?? null);
+
+  useEffect(() => {
+    if (!activeTurn) setCurrentPrompt(null);
+  }, [activeTurn]);
 
   /** Shared by the normal join flow and session restore: reacts to the messages every socket can receive regardless of how it was opened. Returns true if it fully handled the message. */
   function handleCommonMessage(message: ServerToClientMessage, socket: WebSocket): boolean {
     if (message.type === "room-state") {
       applyRoomState(message.state);
+      return true;
+    }
+    if (message.type === "your-prompt") {
+      setCurrentPrompt({ turnId: message.turnId, promptId: message.promptId, text: message.text });
       return true;
     }
     if (message.type === "room-cancelled") {
@@ -200,6 +216,21 @@ export function PlayView(): JSX.Element {
     send(socketRef.current, { type: "start-game", roomId, playerId });
   }
 
+  function onStartTurn(): void {
+    if (!socketRef.current || !roomId || !playerId) return;
+    send(socketRef.current, { type: "start-turn", roomId, playerId });
+  }
+
+  function onMarkCorrect(): void {
+    if (!socketRef.current || !roomId || !playerId || !activeTurn) return;
+    send(socketRef.current, { type: "mark-correct", roomId, playerId, turnId: activeTurn.turnId });
+  }
+
+  function onSkip(): void {
+    if (!socketRef.current || !roomId || !playerId || !activeTurn) return;
+    send(socketRef.current, { type: "mark-skip", roomId, playerId, turnId: activeTurn.turnId });
+  }
+
   if (restoring) {
     return (
       <main className={styles.container}>
@@ -253,13 +284,68 @@ export function PlayView(): JSX.Element {
   const me = players.find((p) => p.playerId === playerId);
   const isFirstPlayer = players.length > 0 && players[0].playerId === playerId;
 
-  if (status === "in-progress") {
+  if (status === "completed") {
+    const winner =
+      scores["team-1"] === scores["team-2"] ? "It's a tie!" : scores["team-1"] > scores["team-2"] ? "Team 1 wins!" : "Team 2 wins!";
     return (
       <main className={styles.container}>
         <h1>fishbowl</h1>
-        <p data-testid="game-started">
-          The game has started! {me ? `Playing as ${me.displayName}.` : null}
+        <p data-testid="game-over">Game over — {winner}</p>
+        <p data-testid="final-scores">
+          Team 1: {scores["team-1"]} — Team 2: {scores["team-2"]}
         </p>
+        <button className={styles.leaveButton} onClick={onLeave} data-testid="leave-button">
+          Leave game
+        </button>
+      </main>
+    );
+  }
+
+  if (status === "in-progress") {
+    const isClueGiver = activeTurn?.clueGiverPlayerId === playerId;
+    const turnStarted = activeTurn?.startedAt != null;
+
+    return (
+      <main className={styles.container}>
+        <h1>fishbowl</h1>
+        {currentRound && <p data-testid="round-label">{roundLabel(currentRound)}</p>}
+        <p data-testid="scoreboard">
+          Team 1: {scores["team-1"]} — Team 2: {scores["team-2"]}
+        </p>
+
+        {!activeTurn ? (
+          <p data-testid="waiting-for-turn">Waiting for the next turn…</p>
+        ) : isClueGiver && !turnStarted ? (
+          <>
+            <p data-testid="your-turn">It's your turn! ({teamLabel(activeTurn.teamId)})</p>
+            <button className={styles.startGameButton} onClick={onStartTurn} data-testid="start-turn-button">
+              Start ({activeTurn.secondsAllotted}s)
+            </button>
+          </>
+        ) : isClueGiver && turnStarted ? (
+          <div className={styles.turnPanel} data-testid="clue-giver-panel">
+            <p className={styles.countdown} data-testid="countdown">
+              {secondsRemaining ?? activeTurn.secondsAllotted}s
+            </p>
+            <p className={styles.promptText} data-testid="current-prompt">
+              {currentPrompt?.text ?? "Loading your prompt…"}
+            </p>
+            <div className={styles.turnButtons}>
+              <button onClick={onMarkCorrect} data-testid="got-it-button">
+                Got it!
+              </button>
+              <button onClick={onSkip} disabled={activeTurn.skipsRemaining <= 0} data-testid="skip-button">
+                Skip {activeTurn.skipsRemaining > 0 ? `(${activeTurn.skipsRemaining} left)` : "(none left)"}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <p data-testid="waiting-for-clue-giver">
+            {playerName(players, activeTurn.clueGiverPlayerId)} ({teamLabel(activeTurn.teamId)}) is up
+            {turnStarted ? ` — ${secondsRemaining ?? activeTurn.secondsAllotted}s left` : ", about to start"}.
+          </p>
+        )}
+
         <ul className={styles.roster} data-testid="player-roster">
           {players.map((p) => (
             <li key={p.playerId}>

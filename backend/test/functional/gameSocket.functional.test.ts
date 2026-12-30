@@ -1,16 +1,18 @@
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
-import WebSocket from "ws";
+import type WebSocket from "ws";
 import { MongoDBContainer, type StartedMongoDBContainer } from "@testcontainers/mongodb";
 import { buildApp } from "../../src/app.js";
 import { connectMongo, disconnectMongo } from "../../src/db/mongo.js";
 import { createRoom } from "../../src/rooms/roomService.js";
 import type { FastifyInstance } from "fastify";
-import type { ServerToClientMessage } from "../../../shared/contracts/wsMessages.js";
+import { makeWsTestHelpers } from "./wsTestHelpers.js";
 
 /**
  * Functional tier for the realtime channel: a real Fastify server on an
  * ephemeral port, driven by a real `ws` client, against real local Mongo
- * (Testcontainers) — no mocking of the framework or the database.
+ * (Testcontainers) — no mocking of the framework or the database. This
+ * file covers the lobby (join/team/leave/cancel/start-game); round-by-
+ * round turn mechanics are covered in gameEngine.functional.test.ts.
  */
 describe("WS /ws/rooms/:roomId", () => {
   let app: FastifyInstance;
@@ -34,61 +36,24 @@ describe("WS /ws/rooms/:roomId", () => {
     await container.stop();
   });
 
-  // A message can arrive (and fire the underlying 'message' event) before
-  // a test gets around to awaiting it — registering a fresh .once()
-  // listener right when nextMessage() is called would silently miss any
-  // message that already arrived, since EventEmitter doesn't replay past
-  // emissions. Queueing every message from the moment each socket opens,
-  // and having nextMessage() pull from that queue (waiting only if it's
-  // empty), makes message order the only thing that matters.
-  function connect(roomId: string): WebSocket {
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws/rooms/${roomId}`);
-    const queue: ServerToClientMessage[] = [];
-    const waiters: Array<(m: ServerToClientMessage) => void> = [];
-    socket.on("message", (data) => {
-      const message = JSON.parse(data.toString());
-      const waiter = waiters.shift();
-      if (waiter) waiter(message);
-      else queue.push(message);
-    });
-    (socket as unknown as { nextMessage: () => Promise<ServerToClientMessage> }).nextMessage = () => {
-      const queued = queue.shift();
-      if (queued) return Promise.resolve(queued);
-      return new Promise((resolve) => waiters.push(resolve));
-    };
-    return socket;
-  }
+  const { connect, open, nextMessage, expectInitialSnapshot } = makeWsTestHelpers(() => port);
 
-  function nextMessage(socket: WebSocket): Promise<ServerToClientMessage> {
-    return (socket as unknown as { nextMessage: () => Promise<ServerToClientMessage> }).nextMessage();
-  }
-
-  /** Every socket gets an immediate room-state snapshot on connect (if the room exists) — consume it. */
-  async function expectInitialSnapshot(socket: WebSocket, roomId: string, expectedPlayerCount: number): Promise<void> {
-    const snapshot = await nextMessage(socket);
-    expect(snapshot.type).toBe("room-state");
-    if (snapshot.type === "room-state") {
-      expect(snapshot.roomId).toBe(roomId);
-      expect(snapshot.state.players).toHaveLength(expectedPlayerCount);
-    }
-  }
-
-  it("echoes NOT_IMPLEMENTED for an in-game action", async () => {
+  it("replies with an error for an unrecognized message type", async () => {
     const { roomId } = await createRoom("Host");
     const socket = connect(roomId);
-    await new Promise((resolve) => socket.once("open", resolve));
+    await open(socket);
     await expectInitialSnapshot(socket, roomId, 0);
-    socket.send(JSON.stringify({ type: "start-turn", roomId, turnId: "t1" }));
+    socket.send(JSON.stringify({ type: "totally-bogus-type", roomId }));
 
     const reply = await nextMessage(socket);
-    expect(reply).toEqual({ type: "error", message: "NOT_IMPLEMENTED: start-turn" });
+    expect(reply).toEqual({ type: "error", message: "NOT_IMPLEMENTED: totally-bogus-type" });
     socket.close();
   });
 
   it("replies with an error for invalid JSON", async () => {
     const { roomId } = await createRoom("Host");
     const socket = connect(roomId);
-    await new Promise((resolve) => socket.once("open", resolve));
+    await open(socket);
     await expectInitialSnapshot(socket, roomId, 0);
     socket.send("not json");
 
@@ -99,7 +64,7 @@ describe("WS /ws/rooms/:roomId", () => {
 
   it("errors immediately on connect for a room that doesn't exist, and again on an explicit join", async () => {
     const socket = connect("no-such-room");
-    await new Promise((resolve) => socket.once("open", resolve));
+    await open(socket);
 
     const onConnectError = await nextMessage(socket);
     expect(onConnectError).toEqual({ type: "error", message: "no such room" });
@@ -115,7 +80,7 @@ describe("WS /ws/rooms/:roomId", () => {
     const { roomId, joinCode } = await createRoom("Host");
 
     const playerSocket = connect(roomId);
-    await new Promise((resolve) => playerSocket.once("open", resolve));
+    await open(playerSocket);
     await expectInitialSnapshot(playerSocket, roomId, 0); // room exists, nobody's joined yet
 
     playerSocket.send(JSON.stringify({ type: "join-room", roomId, displayName: "Aunt Carol" }));
@@ -135,13 +100,16 @@ describe("WS /ws/rooms/:roomId", () => {
         joinCode,
         status: "lobby",
         players: [{ playerId, displayName: "Aunt Carol", teamId: null, promptCount: 0 }],
+        currentRound: null,
+        scores: { "team-1": 0, "team-2": 0 },
+        activeTurn: null,
       },
     });
 
     // A second socket (e.g. the host's TV screen) watching the same room
     // sees the roster update too, not just the socket that joined.
     const watcherSocket = connect(roomId);
-    await new Promise((resolve) => watcherSocket.once("open", resolve));
+    await open(watcherSocket);
     await expectInitialSnapshot(watcherSocket, roomId, 1); // Aunt Carol already joined
 
     watcherSocket.send(JSON.stringify({ type: "join-room", roomId, displayName: "Uncle Bob" }));
@@ -161,7 +129,7 @@ describe("WS /ws/rooms/:roomId", () => {
   it("lets a player self-organize onto a team, broadcasting the change", async () => {
     const { roomId } = await createRoom("Host");
     const socket = connect(roomId);
-    await new Promise((resolve) => socket.once("open", resolve));
+    await open(socket);
     await expectInitialSnapshot(socket, roomId, 0);
 
     socket.send(JSON.stringify({ type: "join-room", roomId, displayName: "Cousin Dana" }));
@@ -189,7 +157,7 @@ describe("WS /ws/rooms/:roomId", () => {
     const { roomId } = await createRoom("Host");
 
     const leavingSocket = connect(roomId);
-    await new Promise((resolve) => leavingSocket.once("open", resolve));
+    await open(leavingSocket);
     await expectInitialSnapshot(leavingSocket, roomId, 0);
     leavingSocket.send(JSON.stringify({ type: "join-room", roomId, displayName: "Cousin Dana" }));
     const joined = await nextMessage(leavingSocket);
@@ -197,7 +165,7 @@ describe("WS /ws/rooms/:roomId", () => {
     await nextMessage(leavingSocket); // room-state from the join itself
 
     const watcherSocket = connect(roomId);
-    await new Promise((resolve) => watcherSocket.once("open", resolve));
+    await open(watcherSocket);
     await expectInitialSnapshot(watcherSocket, roomId, 1);
 
     leavingSocket.send(JSON.stringify({ type: "leave-room", roomId, playerId: joined.playerId }));
@@ -221,7 +189,7 @@ describe("WS /ws/rooms/:roomId", () => {
   it("errors leaving for a player that doesn't exist", async () => {
     const { roomId } = await createRoom("Host");
     const socket = connect(roomId);
-    await new Promise((resolve) => socket.once("open", resolve));
+    await open(socket);
     await expectInitialSnapshot(socket, roomId, 0);
 
     socket.send(JSON.stringify({ type: "leave-room", roomId, playerId: "no-such-player" }));
@@ -234,7 +202,7 @@ describe("WS /ws/rooms/:roomId", () => {
   it("broadcasts room-cancelled to every socket when the host cancels, via the REST endpoint", async () => {
     const { roomId } = await createRoom("Host");
     const socket = connect(roomId);
-    await new Promise((resolve) => socket.once("open", resolve));
+    await open(socket);
     await expectInitialSnapshot(socket, roomId, 0);
 
     const originalFlags = process.env.FEATURE_FLAGS_ENABLED;
@@ -251,7 +219,7 @@ describe("WS /ws/rooms/:roomId", () => {
   it("errors picking a team for a player that doesn't exist", async () => {
     const { roomId } = await createRoom("Host");
     const socket = connect(roomId);
-    await new Promise((resolve) => socket.once("open", resolve));
+    await open(socket);
     await expectInitialSnapshot(socket, roomId, 0);
 
     socket.send(JSON.stringify({ type: "join-team", roomId, playerId: "no-such-player", teamId: "team-1" }));
@@ -261,10 +229,12 @@ describe("WS /ws/rooms/:roomId", () => {
     socket.close();
   });
 
-  it("lets the first player to join start the game, broadcasting the new status", async () => {
-    const { roomId } = await createRoom("Host");
+  /** Joins two players and puts one on each team — the minimum needed for start-game to succeed. */
+  async function joinTwoPlayersOnOpposingTeams(
+    roomId: string,
+  ): Promise<{ firstSocket: WebSocket; secondSocket: WebSocket; firstPlayerId: string; secondPlayerId: string }> {
     const firstSocket = connect(roomId);
-    await new Promise((resolve) => firstSocket.once("open", resolve));
+    await open(firstSocket);
     await expectInitialSnapshot(firstSocket, roomId, 0);
     firstSocket.send(JSON.stringify({ type: "join-room", roomId, displayName: "Aunt Carol" }));
     const firstJoined = await nextMessage(firstSocket);
@@ -272,34 +242,7 @@ describe("WS /ws/rooms/:roomId", () => {
     await nextMessage(firstSocket); // room-state from its own join
 
     const secondSocket = connect(roomId);
-    await new Promise((resolve) => secondSocket.once("open", resolve));
-    await expectInitialSnapshot(secondSocket, roomId, 1);
-    secondSocket.send(JSON.stringify({ type: "join-room", roomId, displayName: "Uncle Bob" }));
-    const secondJoined = await nextMessage(secondSocket);
-    if (secondJoined.type !== "joined") throw new Error("expected joined");
-    await nextMessage(secondSocket); // its own room-state echo
-    await nextMessage(firstSocket); // first socket sees Uncle Bob join too
-
-    firstSocket.send(JSON.stringify({ type: "start-game", roomId, playerId: firstJoined.playerId }));
-
-    const afterStart = await nextMessage(firstSocket);
-    expect(afterStart).toMatchObject({ type: "room-state", state: { status: "in-progress" } });
-
-    firstSocket.close();
-    secondSocket.close();
-  });
-
-  it("rejects start-game from anyone other than the first player to join", async () => {
-    const { roomId } = await createRoom("Host");
-    const firstSocket = connect(roomId);
-    await new Promise((resolve) => firstSocket.once("open", resolve));
-    await expectInitialSnapshot(firstSocket, roomId, 0);
-    firstSocket.send(JSON.stringify({ type: "join-room", roomId, displayName: "Aunt Carol" }));
-    await nextMessage(firstSocket); // joined
-    await nextMessage(firstSocket); // room-state
-
-    const secondSocket = connect(roomId);
-    await new Promise((resolve) => secondSocket.once("open", resolve));
+    await open(secondSocket);
     await expectInitialSnapshot(secondSocket, roomId, 1);
     secondSocket.send(JSON.stringify({ type: "join-room", roomId, displayName: "Uncle Bob" }));
     const secondJoined = await nextMessage(secondSocket);
@@ -307,7 +250,59 @@ describe("WS /ws/rooms/:roomId", () => {
     await nextMessage(secondSocket); // its own room-state echo
     await nextMessage(firstSocket); // first socket sees the second join too
 
-    secondSocket.send(JSON.stringify({ type: "start-game", roomId, playerId: secondJoined.playerId }));
+    firstSocket.send(JSON.stringify({ type: "join-team", roomId, playerId: firstJoined.playerId, teamId: "team-1" }));
+    await nextMessage(firstSocket);
+    await nextMessage(secondSocket);
+
+    secondSocket.send(JSON.stringify({ type: "join-team", roomId, playerId: secondJoined.playerId, teamId: "team-2" }));
+    await nextMessage(firstSocket);
+    await nextMessage(secondSocket);
+
+    return { firstSocket, secondSocket, firstPlayerId: firstJoined.playerId, secondPlayerId: secondJoined.playerId };
+  }
+
+  it("lets the first player to join start the game, broadcasting the new status", async () => {
+    const { roomId } = await createRoom("Host");
+    const { firstSocket, secondSocket, firstPlayerId } = await joinTwoPlayersOnOpposingTeams(roomId);
+
+    // Round 1 needs at least one prompt in the pool to actually open a
+    // turn with — otherwise there's nothing to play and the room
+    // cascades straight through to "completed" (see gameEngine.functional.test.ts).
+    await app.inject({ method: "POST", url: `/rooms/${roomId}/prompts`, payload: { playerId: firstPlayerId, text: "A rubber chicken" } });
+    await nextMessage(firstSocket); // room-state from the prompt-count update
+    await nextMessage(secondSocket);
+
+    firstSocket.send(JSON.stringify({ type: "start-game", roomId, playerId: firstPlayerId }));
+
+    const afterStart = await nextMessage(firstSocket);
+    expect(afterStart).toMatchObject({ type: "room-state", state: { status: "in-progress", currentRound: 1 } });
+
+    firstSocket.close();
+    secondSocket.close();
+  });
+
+  it("rejects start-game before both teams have at least one player", async () => {
+    const { roomId } = await createRoom("Host");
+    const socket = connect(roomId);
+    await open(socket);
+    await expectInitialSnapshot(socket, roomId, 0);
+    socket.send(JSON.stringify({ type: "join-room", roomId, displayName: "Aunt Carol" }));
+    const joined = await nextMessage(socket);
+    if (joined.type !== "joined") throw new Error("expected joined");
+    await nextMessage(socket); // room-state from the join
+
+    socket.send(JSON.stringify({ type: "start-game", roomId, playerId: joined.playerId }));
+
+    const reply = await nextMessage(socket);
+    expect(reply).toEqual({ type: "error", message: "both teams need at least one player before starting" });
+    socket.close();
+  });
+
+  it("rejects start-game from anyone other than the first player to join", async () => {
+    const { roomId } = await createRoom("Host");
+    const { firstSocket, secondSocket, secondPlayerId } = await joinTwoPlayersOnOpposingTeams(roomId);
+
+    secondSocket.send(JSON.stringify({ type: "start-game", roomId, playerId: secondPlayerId }));
 
     const reply = await nextMessage(secondSocket);
     expect(reply).toEqual({ type: "error", message: "only the first player to join can start the game" });
@@ -318,7 +313,7 @@ describe("WS /ws/rooms/:roomId", () => {
 
   it("errors starting a room that doesn't exist", async () => {
     const socket = connect("no-such-room");
-    await new Promise((resolve) => socket.once("open", resolve));
+    await open(socket);
     await nextMessage(socket); // the connect-time "no such room" error
 
     socket.send(JSON.stringify({ type: "start-game", roomId: "no-such-room", playerId: "whoever" }));

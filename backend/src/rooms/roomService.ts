@@ -1,10 +1,14 @@
 import { collections } from "../db/mongo.js";
 import { generateId, generateJoinCode } from "./ids.js";
+import { beginRound } from "./gameEngine.js";
 import type {
+  ActiveTurnProjection,
   PlayerProjection,
   RoomId,
   RoomStateProjection,
   RoomStatus,
+  RoundOrdinal,
+  Scores,
   TeamId,
 } from "../../../shared/contracts/wsMessages.js";
 import { PROMPTS_PER_PLAYER } from "../../../shared/contracts/wsMessages.js";
@@ -35,6 +39,12 @@ export async function createRoom(hostDisplayName: string): Promise<CreatedRoom> 
     hostDisplayName,
     status: "lobby",
     createdAt: new Date(),
+    currentRound: null,
+    activeTurnId: null,
+    activeTeamId: null,
+    team1NextIndex: 0,
+    team2NextIndex: 0,
+    scores: { "team-1": 0, "team-2": 0 },
   });
   await appendEvent(roomId, "room-created", { hostDisplayName, joinCode });
   return { roomId, joinCode };
@@ -92,14 +102,16 @@ export async function setPlayerTeam(roomId: RoomId, playerId: string, teamId: Te
   return true;
 }
 
-export type StartGameResult = "ok" | "not-first-player" | "no-such-room";
+export type StartGameResult = "ok" | "not-first-player" | "no-such-room" | "teams-incomplete";
 
 /**
  * Only the player who joined first (earliest joinedAt) may start the
  * game, but they may do so at any point — the frontend is responsible
  * for warning them first if anyone still has unsubmitted prompts; this
  * never blocks on that itself. Idempotent: starting an already-started
- * room just succeeds without appending a second event.
+ * room just succeeds without re-running the transition. Both teams need
+ * at least one player — round 1 needs a real first clue-giver to open
+ * with, and there's nobody to award the other team's points to otherwise.
  */
 export async function startGame(roomId: RoomId, playerId: string): Promise<StartGameResult> {
   const room = await collections.rooms().findOne({ roomId, status: { $ne: "cancelled" } });
@@ -108,9 +120,14 @@ export async function startGame(roomId: RoomId, playerId: string): Promise<Start
   const firstPlayer = await collections.players().find({ roomId }).sort({ joinedAt: 1 }).limit(1).next();
   if (!firstPlayer || firstPlayer.playerId !== playerId) return "not-first-player";
 
-  if (room.status !== "in-progress") {
+  if (room.status === "lobby") {
+    const team1Count = await collections.players().countDocuments({ roomId, teamId: "team-1" });
+    const team2Count = await collections.players().countDocuments({ roomId, teamId: "team-2" });
+    if (team1Count === 0 || team2Count === 0) return "teams-incomplete";
+
     await collections.rooms().updateOne({ roomId }, { $set: { status: "in-progress" } });
     await appendEvent(roomId, "game-started", { startedBy: playerId });
+    await beginRound(roomId, 1);
   }
   return "ok";
 }
@@ -134,6 +151,34 @@ export async function getRoomState(roomId: RoomId): Promise<RoomStateProjection 
     joinCode: room.joinCode as string,
     status: room.status as RoomStatus,
     players: projected,
+    currentRound: (room.currentRound as RoundOrdinal | null) ?? null,
+    scores: (room.scores as Scores | undefined) ?? { "team-1": 0, "team-2": 0 },
+    activeTurn: await projectActiveTurn(roomId, room.activeTurnId as string | null | undefined),
+  };
+}
+
+async function projectActiveTurn(roomId: RoomId, activeTurnId: string | null | undefined): Promise<ActiveTurnProjection | null> {
+  if (!activeTurnId) return null;
+
+  const turn = await collections.turns().findOne({ turnId: activeTurnId });
+  if (!turn) return null;
+
+  const round = turn.round as RoundOrdinal;
+  const roundDoc = await collections.rounds().findOne({ roomId, round, endedAt: null });
+  const queuedCount = (roundDoc?.queue as string[] | undefined)?.length ?? 0;
+  // The prompt currently "in hand" (already popped off the queue once the turn started) still counts as remaining.
+  const promptsRemainingInRound = queuedCount + (turn.currentPromptId ? 1 : 0);
+
+  return {
+    turnId: turn.turnId as string,
+    round,
+    teamId: turn.teamId as TeamId,
+    clueGiverPlayerId: turn.clueGiverPlayerId as string,
+    startedAt: turn.startedAt ? (turn.startedAt as Date).toISOString() : null,
+    endsAt: turn.endsAt ? (turn.endsAt as Date).toISOString() : null,
+    secondsAllotted: turn.secondsAllotted as number,
+    skipsRemaining: turn.skipsRemaining as number,
+    promptsRemainingInRound,
   };
 }
 

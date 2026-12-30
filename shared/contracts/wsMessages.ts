@@ -6,19 +6,30 @@
  * path) rather than duplicating the shapes. See ./wsMessages.md for the
  * human-readable description of when each message fires.
  *
- * The lobby messages (join-room/join-team/leave-room/start-game/joined/
- * room-state) are real and implemented. The in-game turn messages
- * (start-turn/mark-correct/etc.) are still NOT_IMPLEMENTED on the backend
- * until the actual round-by-round game is built — see
- * backend/src/ws/gameSocket.ts.
+ * Everything here is real and implemented — see backend/src/ws/gameSocket.ts
+ * and backend/src/rooms/gameEngine.ts for round 1 (taboo)/round 2
+ * (charades)/round 3 (one-word) turn-by-turn play.
  */
 
 export type RoomId = string;
 export type PlayerId = string;
 export type TeamId = "team-1" | "team-2";
 export type PromptId = string;
+export type TurnId = string;
 export type RoundOrdinal = 1 | 2 | 3;
 export type RoundType = "taboo" | "charades" | "one-word";
+
+export const ROUND_TYPES: Record<RoundOrdinal, RoundType> = {
+  1: "taboo",
+  2: "charades",
+  3: "one-word",
+};
+
+/** Every turn starts with this many seconds, except a turn that continues a round that ended mid-turn — that one gets whatever time its clue-giver had left. */
+export const TURN_SECONDS = 45;
+
+/** Each clue-giver gets exactly one skip per turn. */
+export const SKIPS_PER_TURN = 1;
 
 export interface PlayerProjection {
   playerId: PlayerId;
@@ -31,19 +42,42 @@ export interface PlayerProjection {
 export const PROMPTS_PER_PLAYER = 3;
 
 /**
- * "lobby" until the first-joined player starts the game; "in-progress"
- * from then on. The actual round-by-round gameplay (taboo/charades/
- * one-word) isn't built yet — "in-progress" for now just means the lobby
- * (team-picking, prompt submission) is closed, pending that.
+ * "lobby" until the first-joined player starts the game. "in-progress"
+ * for rounds 1-3. "completed" once round 3's prompt pool is exhausted.
  */
-export type RoomStatus = "lobby" | "in-progress";
+export type RoomStatus = "lobby" | "in-progress" | "completed";
 
-/** The lobby roster: who's joined and which team (if any) they've picked. */
+export type Scores = Record<TeamId, number>;
+
+/**
+ * The live state of whoever's turn it conceptually is. `startedAt`/`endsAt`
+ * are null until that player actually taps "Start" — up to then everyone
+ * just sees who's up next. Never carries the current prompt's text (only
+ * the clue-giver's own socket gets that, via `your-prompt`) so it's safe
+ * to broadcast to every client, including the TV.
+ */
+export interface ActiveTurnProjection {
+  turnId: TurnId;
+  round: RoundOrdinal;
+  teamId: TeamId;
+  clueGiverPlayerId: PlayerId;
+  startedAt: string | null;
+  /** The authoritative deadline every client renders its own countdown against, once started. */
+  endsAt: string | null;
+  secondsAllotted: number;
+  skipsRemaining: number;
+  promptsRemainingInRound: number;
+}
+
+/** The room's full live state: lobby roster plus round/score/turn state (scores start at zero at room creation, before there's anything to play for — simpler than a null to branch on everywhere). */
 export interface RoomStateProjection {
   roomId: RoomId;
   joinCode: string;
   status: RoomStatus;
   players: PlayerProjection[];
+  currentRound: RoundOrdinal | null;
+  scores: Scores;
+  activeTurn: ActiveTurnProjection | null;
 }
 
 // ---- Client -> Server ----
@@ -57,10 +91,12 @@ export type ClientToServerMessage =
   // any point, even if players still have unsubmitted prompts; warning
   // about that is purely a client-side confirmation before sending this.
   | { type: "start-game"; roomId: RoomId; playerId: PlayerId }
-  | { type: "start-turn"; roomId: RoomId; turnId: string }
-  | { type: "mark-correct"; roomId: RoomId; turnId: string; promptId: PromptId }
-  | { type: "mark-skip"; roomId: RoomId; turnId: string; promptId: PromptId }
-  | { type: "buzz-end-turn"; roomId: RoomId; turnId: string };
+  // Only the designated clue-giver (RoomStateProjection.activeTurn.
+  // clueGiverPlayerId) may send this, and only while that turn hasn't
+  // started yet.
+  | { type: "start-turn"; roomId: RoomId; playerId: PlayerId }
+  | { type: "mark-correct"; roomId: RoomId; playerId: PlayerId; turnId: TurnId }
+  | { type: "mark-skip"; roomId: RoomId; playerId: PlayerId; turnId: TurnId };
 
 // ---- Server -> Client ----
 
@@ -70,9 +106,32 @@ export type ServerToClientMessage =
   // only knows its displayName).
   | { type: "joined"; roomId: RoomId; playerId: PlayerId }
   | { type: "room-state"; roomId: RoomId; state: RoomStateProjection }
-  | { type: "turn-started"; roomId: RoomId; turnId: string; clueGiverPlayerId: PlayerId; teamId: TeamId }
-  | { type: "prompt-resolved"; roomId: RoomId; turnId: string; promptId: PromptId; outcome: "correct" | "skipped" }
-  | { type: "turn-ended"; roomId: RoomId; turnId: string }
+  | {
+      type: "turn-started";
+      roomId: RoomId;
+      turnId: TurnId;
+      round: RoundOrdinal;
+      teamId: TeamId;
+      clueGiverPlayerId: PlayerId;
+      endsAt: string;
+      secondsAllotted: number;
+    }
+  // Sent only to the clue-giver's own socket — the one place the actual
+  // prompt text goes out, so nobody else (teammates included) can see it.
+  // Fires once when a turn starts, and again after every correct/skip.
+  | { type: "your-prompt"; roomId: RoomId; turnId: TurnId; promptId: PromptId; text: string }
+  // `text` is only present for "correct" (the room already knows the
+  // answer — the clue-giver's team just said it out loud); omitted for
+  // "skipped" so a skipped prompt isn't spoiled before it resurfaces.
+  | {
+      type: "prompt-resolved";
+      roomId: RoomId;
+      turnId: TurnId;
+      promptId: PromptId;
+      outcome: "correct" | "skipped";
+      text?: string;
+    }
+  | { type: "turn-ended"; roomId: RoomId; turnId: TurnId; reason: "timeout" | "round-complete" }
   | { type: "round-ended"; roomId: RoomId; round: RoundOrdinal }
   | { type: "game-ended"; roomId: RoomId }
   | { type: "room-cancelled"; roomId: RoomId }

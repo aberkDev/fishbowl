@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import { cancelRoom, createRoom } from "../api/client";
 import { connectToRoom } from "../ws/socket";
 import { useFishbowlStore } from "../state/store";
+import { useCountdown } from "../hooks/useCountdown";
+import { playerName, roundLabel, teamLabel } from "../lib/labels";
 import { FishHostDirector } from "../host/FishHostDirector";
 import { startGameShowMusic, stopGameShowMusic } from "../host/gameShowMusic";
 import { PROMPTS_PER_PLAYER, type PlayerProjection, type TeamId } from "../../../shared/contracts/wsMessages";
@@ -28,11 +30,13 @@ const FishbowlScene = lazy(() =>
  * backend accepts while that flag is on.
  */
 export function HostView(): JSX.Element {
-  const { roomId, joinCode, players, status, setRoom, applyRoomState, leaveRoom } = useFishbowlStore();
+  const { roomId, joinCode, players, status, currentRound, scores, activeTurn, setRoom, applyRoomState, leaveRoom } =
+    useFishbowlStore();
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);
+  const secondsRemaining = useCountdown(activeTurn?.endsAt ?? null);
 
   useEffect(() => {
     return () => {
@@ -114,12 +118,44 @@ export function HostView(): JSX.Element {
           <p className={styles.joinCode}>
             Join code <strong data-testid="join-code">{joinCode}</strong>
           </p>
-          {status === "in-progress" ? (
-            <p className={styles.hint} data-testid="game-status">
-              The game is underway — started by the first player to join.
-            </p>
-          ) : (
+          {status === "lobby" && (
             <p className={styles.hint}>Open the player view on your phone and enter this code to join.</p>
+          )}
+          {status === "completed" && (
+            <div data-testid="game-status" className={styles.turnStatus}>
+              <p className={styles.result}>
+                Game over —{" "}
+                {scores["team-1"] === scores["team-2"]
+                  ? "it's a tie!"
+                  : scores["team-1"] > scores["team-2"]
+                    ? "Team 1 wins!"
+                    : "Team 2 wins!"}
+              </p>
+              <p data-testid="scoreboard">
+                Team 1: {scores["team-1"]} — Team 2: {scores["team-2"]}
+              </p>
+            </div>
+          )}
+          {status === "in-progress" && (
+            <div data-testid="game-status" className={styles.turnStatus}>
+              {currentRound && <p className={styles.roundLabel}>{roundLabel(currentRound)}</p>}
+              <p data-testid="scoreboard">
+                Team 1: {scores["team-1"]} — Team 2: {scores["team-2"]}
+              </p>
+              {!activeTurn ? (
+                <p data-testid="waiting-for-turn">Waiting for the next turn…</p>
+              ) : activeTurn.startedAt == null ? (
+                <p data-testid="turn-pending">
+                  {playerName(players, activeTurn.clueGiverPlayerId)} ({teamLabel(activeTurn.teamId)}) is about to start their turn.
+                </p>
+              ) : (
+                <p data-testid="turn-in-progress">
+                  {playerName(players, activeTurn.clueGiverPlayerId)} ({teamLabel(activeTurn.teamId)}) —{" "}
+                  <strong data-testid="countdown">{secondsRemaining ?? activeTurn.secondsAllotted}s</strong> left,{" "}
+                  {activeTurn.promptsRemainingInRound} prompt{activeTurn.promptsRemainingInRound === 1 ? "" : "s"} left this round.
+                </p>
+              )}
+            </div>
           )}
           <div className={styles.teams} data-testid="roster">
             <TeamColumn label="Team 1" players={byTeam("team-1")} />
