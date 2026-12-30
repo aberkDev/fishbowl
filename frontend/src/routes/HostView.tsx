@@ -316,9 +316,20 @@ export function HostView(): JSX.Element {
                 </div>
               )}
             </div>
-            <p className={styles.joinCode}>
-              Join code <strong data-testid="join-code">{joinCode}</strong>
-            </p>
+            {/* Prominent and centered while people are actually joining;
+                once the game's on, it's just a quiet reference tucked
+                into the corner — nobody needs it front-and-center
+                anymore, but a latecomer or a "wait, what was the code?"
+                moment still needs it somewhere. */}
+            {status === "lobby" ? (
+              <p className={styles.joinCode}>
+                Join code <strong data-testid="join-code">{joinCode}</strong>
+              </p>
+            ) : (
+              <div className={styles.joinCodeCorner}>
+                Code <strong data-testid="join-code">{joinCode}</strong>
+              </div>
+            )}
             {status === "lobby" && (
               <>
                 <p className={styles.hint}>Open the player view on your phone and enter this code to join.</p>

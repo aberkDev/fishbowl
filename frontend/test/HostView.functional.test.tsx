@@ -320,6 +320,32 @@ describe("HostView", () => {
     expect(screen.queryByTestId("countdown")).not.toBeInTheDocument();
   });
 
+  it("moves the join code from the centered lobby display to a small top-left corner once the game is on", async () => {
+    render(
+      <MemoryRouter>
+        <HostView />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByTestId("start-button"));
+    await waitFor(() => expect(screen.getByTestId("join-code")).toHaveTextContent("ABCD"));
+    expect(screen.getByText(/join code/i)).toBeInTheDocument();
+
+    useFishbowlStore.getState().applyRoomState({
+      roomId: "room-1",
+      joinCode: "ABCD",
+      status: "in-progress",
+      players: [{ playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 }],
+      currentRound: 1,
+      scores: { "team-1": 0, "team-2": 0 },
+      activeTurn: null,
+      teamNextIndex: { "team-1": 0, "team-2": 0 },
+    });
+
+    await waitFor(() => expect(screen.queryByText(/join code/i)).not.toBeInTheDocument());
+    // Still findable (same testid), just relabeled and tucked into the corner now.
+    expect(screen.getByTestId("join-code")).toHaveTextContent("ABCD");
+  });
+
   it("shows a live countdown and prompts-remaining count once a turn has started", async () => {
     render(
       <MemoryRouter>

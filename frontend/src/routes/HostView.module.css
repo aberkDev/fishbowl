@@ -219,6 +219,29 @@
   border-radius: 8px;
 }
 
+/* Once the game's on, the join code is just a quiet reference pinned
+   out of the way in the top-left corner, instead of the big centered
+   call-to-action it is during the lobby. */
+.joinCodeCorner {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 2;
+  padding: 0.35rem 0.75rem;
+  border-radius: 999px;
+  background: rgba(10, 26, 41, 0.75);
+  backdrop-filter: blur(4px);
+  color: #fff6e6;
+  font-size: 0.8rem;
+  font-weight: 600;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.joinCodeCorner strong {
+  letter-spacing: 0.2em;
+  margin-left: 0.3rem;
+}
+
 .hint {
   margin: 0.5rem 0 1.25rem;
   color: #fff6e6;
