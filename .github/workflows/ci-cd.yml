@@ -160,18 +160,20 @@ jobs:
           service: fishbowl
           region: ${{ vars.GCP_REGION }}
           image: ${{ needs.push-image.outputs.image }}
+          secrets: |
+            MONGODB_URI=MONGODB_URI:latest
           # auth-disabled stays on until a real Google OAuth client
           # exists (see FOUNDATION-PLAN.md section 11) — host auth runs
           # on the stub identity until then, same as local dev.
-          env_vars: |
-            NODE_ENV=production
-            DEPLOYMENT_ENVIRONMENT=production
-            FEATURE_FLAGS_ENABLED=hello-world-greeting,auth-disabled
-          secrets: |
-            MONGODB_URI=MONGODB_URI:latest
+          #
+          # FEATURE_FLAGS_ENABLED's own value contains a comma, which
+          # collides with env_vars' comma-joining — so this is set via
+          # --set-env-vars with gcloud's custom-delimiter syntax (^@^)
+          # instead, which lets the value's comma survive intact.
           flags: >-
             --allow-unauthenticated
             --service-account=${{ vars.GCP_RUNTIME_SERVICE_ACCOUNT }}
+            --set-env-vars=^@^NODE_ENV=production@DEPLOYMENT_ENVIRONMENT=production@FEATURE_FLAGS_ENABLED=hello-world-greeting,auth-disabled
 
   integration-tests:
     needs: deploy
