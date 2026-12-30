@@ -170,6 +170,24 @@ async function handleMessage(roomId: string, socket: Socket, message: ClientToSe
       await broadcastRoomState(roomId);
       return;
     }
+    case "give-props": {
+      // A lightweight crowd-reaction, not game state — no turn, no score,
+      // not even tied to who's sending it. Just confirm the target is
+      // actually a player in this room, then broadcast; the host screen
+      // does the rest (floods that tile with an applaud animation).
+      const state = await getRoomState(roomId);
+      if (!state) {
+        send(socket, { type: "error", message: "no such room" });
+        return;
+      }
+      const target = state.players.find((p) => p.playerId === message.playerId);
+      if (!target) {
+        send(socket, { type: "error", message: "no such player in this room" });
+        return;
+      }
+      await broadcastAll(roomId, { type: "props-given", roomId, playerId: message.playerId });
+      return;
+    }
     default: {
       // Every real ClientToServerMessage variant is handled above; this is
       // just a defensive net in case a future message type lands here

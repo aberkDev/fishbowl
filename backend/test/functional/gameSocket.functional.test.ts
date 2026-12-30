@@ -312,6 +312,51 @@ describe("WS /ws/rooms/:roomId", () => {
     secondSocket.close();
   });
 
+  it("broadcasts props-given to every socket when a player gives another player props", async () => {
+    const { roomId } = await createRoom("Host");
+    const { firstSocket, secondSocket, secondPlayerId } = await joinTwoPlayersOnOpposingTeams(roomId);
+
+    // A watcher (the host's TV, say) sees it too, not just the two players.
+    const watcherSocket = connect(roomId);
+    await open(watcherSocket);
+    await expectInitialSnapshot(watcherSocket, roomId, 2);
+
+    firstSocket.send(JSON.stringify({ type: "give-props", roomId, playerId: secondPlayerId }));
+
+    expect(await nextMessage(firstSocket)).toEqual({ type: "props-given", roomId, playerId: secondPlayerId });
+    expect(await nextMessage(secondSocket)).toEqual({ type: "props-given", roomId, playerId: secondPlayerId });
+    expect(await nextMessage(watcherSocket)).toEqual({ type: "props-given", roomId, playerId: secondPlayerId });
+
+    firstSocket.close();
+    secondSocket.close();
+    watcherSocket.close();
+  });
+
+  it("errors giving props to a player that doesn't exist", async () => {
+    const { roomId } = await createRoom("Host");
+    const socket = connect(roomId);
+    await open(socket);
+    await expectInitialSnapshot(socket, roomId, 0);
+
+    socket.send(JSON.stringify({ type: "give-props", roomId, playerId: "no-such-player" }));
+
+    const reply = await nextMessage(socket);
+    expect(reply).toEqual({ type: "error", message: "no such player in this room" });
+    socket.close();
+  });
+
+  it("errors giving props in a room that doesn't exist", async () => {
+    const socket = connect("no-such-room");
+    await open(socket);
+    await nextMessage(socket); // the connect-time "no such room" error
+
+    socket.send(JSON.stringify({ type: "give-props", roomId: "no-such-room", playerId: "whoever" }));
+
+    const reply = await nextMessage(socket);
+    expect(reply).toEqual({ type: "error", message: "no such room" });
+    socket.close();
+  });
+
   it("errors starting a room that doesn't exist", async () => {
     const socket = connect("no-such-room");
     await open(socket);

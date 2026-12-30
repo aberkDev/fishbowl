@@ -109,7 +109,11 @@ export type ClientToServerMessage =
   // started yet.
   | { type: "start-turn"; roomId: RoomId; playerId: PlayerId }
   | { type: "mark-correct"; roomId: RoomId; playerId: PlayerId; turnId: TurnId }
-  | { type: "mark-skip"; roomId: RoomId; playerId: PlayerId; turnId: TurnId };
+  | { type: "mark-skip"; roomId: RoomId; playerId: PlayerId; turnId: TurnId }
+  // Any player can send this for any other player (or themselves) at any
+  // time — a lightweight crowd-reaction, not tied to a turn. Doesn't
+  // touch scores itself yet (see props-given below); that's future work.
+  | { type: "give-props"; roomId: RoomId; playerId: PlayerId };
 
 // ---- Server -> Client ----
 
@@ -148,4 +152,10 @@ export type ServerToClientMessage =
   | { type: "round-ended"; roomId: RoomId; round: RoundOrdinal }
   | { type: "game-ended"; roomId: RoomId }
   | { type: "room-cancelled"; roomId: RoomId }
+  // Broadcast to everyone (including the TV) the moment someone gives a
+  // player props — purely a live crowd-reaction cue for now (the host
+  // screen floods that player's tile with an applaud animation); no
+  // score or persisted state changes yet. `playerId` is who *received*
+  // the props, not who gave them — this is anonymous by design.
+  | { type: "props-given"; roomId: RoomId; playerId: PlayerId }
   | { type: "error"; message: string };

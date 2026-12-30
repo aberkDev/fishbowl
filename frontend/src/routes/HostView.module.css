@@ -481,6 +481,7 @@
 .teamPanelItem,
 .teamPanelItemUpNow,
 .teamPanelItemUpNext {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -488,6 +489,43 @@
   padding: 0.45rem 0.5rem;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.06);
+  overflow: visible;
+}
+
+/* A burst of applause over a player's tile — everyone watching the TV
+   sees it, not just whoever tapped "Give Props" on their phone. Each
+   emoji is staggered via --i (set inline per span) so they don't all
+   rise in lockstep. */
+.propsFlood {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.propsFloodEmoji {
+  position: absolute;
+  left: calc(8% + var(--i, 0) * 15%);
+  bottom: 0.2rem;
+  font-size: 1.5rem;
+  opacity: 0;
+  animation: propsFloodRise 1.8s ease-out forwards;
+  animation-delay: calc(var(--i, 0) * 0.08s);
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.4));
+}
+
+@keyframes propsFloodRise {
+  0% {
+    opacity: 0;
+    transform: translateY(0) scale(0.6) rotate(-8deg);
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-3.5rem) scale(1.3) rotate(8deg);
+  }
 }
 
 .teamPanelItemUpNow {

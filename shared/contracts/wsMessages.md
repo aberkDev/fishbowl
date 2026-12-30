@@ -15,6 +15,7 @@ whenever a message type changes.
 | `start-turn` | The designated clue-giver (`RoomStateProjection.activeTurn.clueGiverPlayerId`) taps "Start" to begin their 45-second (or carried-over) turn. Rejected if sent by anyone else, if there's no active turn, or if that turn already started. |
 | `mark-correct` | The clue-giver taps "Got it!" — the current prompt is permanently retired for the rest of this round, their team's score increments, and (unless that was the round's last prompt) a new prompt is dealt. |
 | `mark-skip` | The clue-giver taps "Skip" — allowed at most once per turn (`SKIPS_PER_TURN`); the current prompt goes to the back of this round's queue (never lost) and a new prompt is dealt. A second skip in the same turn is rejected. |
+| `give-props` | Any player taps "Give Props" on any other (or their own) expanded roster row, any time — not tied to a turn or a round. Rejected with an `error` if the target `playerId` isn't actually in the room. |
 
 ## Server -> Client
 
@@ -29,6 +30,7 @@ whenever a message type changes.
 | `round-ended` | Broadcast right after `turn-ended{reason:"round-complete"}`, once a round's prompt queue is fully exhausted. |
 | `game-ended` | Broadcast after round 3's `round-ended`, once `status` flips to `"completed"`. |
 | `room-cancelled` | Broadcast to every client in the room the moment the host cancels it, then every connected socket is dropped from the room's registry — see below. |
+| `props-given` | Broadcast to everyone (including the TV) right after a `give-props` succeeds. `playerId` is who *received* the props — there's no record of who sent it, by design. Purely a live crowd-reaction cue for now: the host screen floods that player's roster tile with a brief applaud animation. Doesn't touch `scores` or any per-player total yet — that's future work. |
 | `error` | Any rejected action (e.g. a non-clue-giver sending `start-turn`, or an unrecognized message type), sent only to the offending client. Also sent immediately on connect (before any message is sent) if the room doesn't exist or was cancelled, so a reconnecting client can tell that apart from "still a real room" without guessing from a timeout. |
 
 Every message above is real and implemented — see `backend/src/ws/gameSocket.ts` (message

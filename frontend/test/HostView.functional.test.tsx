@@ -561,6 +561,41 @@ describe("HostView", () => {
     expect(screen.getByTestId("scoreboard")).toHaveTextContent("Team 1: 10");
   });
 
+  it("floods a player's tile with an applaud animation when they're given props, and only that player's tile", async () => {
+    render(
+      <MemoryRouter>
+        <HostView />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByTestId("start-button"));
+    await waitFor(() => expect(screen.getByTestId("join-code")).toHaveTextContent("ABCD"));
+
+    useFishbowlStore.getState().applyRoomState({
+      roomId: "room-1",
+      joinCode: "ABCD",
+      status: "in-progress",
+      players: [
+        { playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 },
+        { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-1", promptCount: 3 },
+      ],
+      currentRound: 1,
+      scores: { "team-1": 0, "team-2": 0 },
+      activeTurn: null,
+      teamNextIndex: { "team-1": 0, "team-2": 0 },
+    });
+    await waitFor(() => expect(screen.getByTestId("team-panel-team-1")).toHaveTextContent("Aunt Carol"));
+
+    // .at(-1), not [0] — see the note on the correct-prompts test above;
+    // the mock's call history isn't reset between tests in this file.
+    const calls = vi.mocked(connectToRoomResilient).mock.calls;
+    const onMessage = calls[calls.length - 1][1];
+
+    act(() => onMessage({ type: "props-given", roomId: "room-1", playerId: "player-2" }));
+
+    expect(screen.getByTestId("props-flood-player-2")).toBeInTheDocument();
+    expect(screen.queryByTestId("props-flood-player-1")).not.toBeInTheDocument();
+  });
+
   it("shows a reconnecting banner only while connectToRoomResilient reports a disconnect, and hides it again once reconnected", async () => {
     render(
       <MemoryRouter>

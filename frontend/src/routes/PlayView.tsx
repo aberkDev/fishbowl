@@ -31,17 +31,87 @@ function JoinCodeFooter({ joinCode }: { joinCode: string | null }): JSX.Element 
   );
 }
 
+/**
+ * One player's name, expandable (one at a time — see `expandedPlayerId`
+ * in PlayView) to reveal a "Give Props" button. Shared between the
+ * lobby roster and the in-progress team-order list below, since both
+ * are just different trailing decorations (team + prompt count vs.
+ * position + up-now/up-next badges) around the same name/expand/props
+ * behavior.
+ */
+function PlayerRow({
+  player,
+  myPlayerId,
+  className,
+  expanded,
+  justSentProps,
+  onToggle,
+  onGiveProps,
+  leading,
+  trailing,
+}: {
+  player: PlayerProjection;
+  myPlayerId: string | null;
+  className: string;
+  expanded: boolean;
+  justSentProps: boolean;
+  onToggle: () => void;
+  onGiveProps: () => void;
+  leading?: React.ReactNode;
+  trailing?: React.ReactNode;
+}): JSX.Element {
+  return (
+    <li className={className}>
+      <button
+        type="button"
+        className={styles.playerRowHeader}
+        onClick={onToggle}
+        aria-expanded={expanded}
+        data-testid={`player-row-${player.playerId}`}
+      >
+        {leading}
+        <span className={styles.playerRowName}>
+          {player.displayName}
+          {player.playerId === myPlayerId ? " (you)" : ""}
+        </span>
+        {trailing}
+      </button>
+      {expanded && (
+        <div className={styles.playerRowExpanded} data-testid={`player-row-expanded-${player.playerId}`}>
+          <button
+            type="button"
+            className={styles.givePropsButton}
+            onClick={onGiveProps}
+            disabled={justSentProps}
+            data-testid={`give-props-button-${player.playerId}`}
+          >
+            {justSentProps ? "👏 Sent!" : "👏 Give Props"}
+          </button>
+        </div>
+      )}
+    </li>
+  );
+}
+
 /** Two tabs — one per team — each showing that team's turn order, with the current and next clue-giver called out. */
 function TeamOrderTabs({
   players,
   teamNextIndex,
   activeTurn,
   myPlayerId,
+  expandedPlayerId,
+  propsJustSentTo,
+  onToggleExpanded,
+  onGiveProps,
 }: {
   players: PlayerProjection[];
   teamNextIndex: Record<TeamId, number>;
   activeTurn: ActiveTurnProjection | null;
   myPlayerId: string | null;
+  expandedPlayerId: string | null;
+  propsJustSentTo: string | null;
+  onToggleExpanded: (playerId: string) => void;
+  onGiveProps: (playerId: string) => void;
 }): JSX.Element {
   const [activeTab, setActiveTab] = useState<TeamId>(
     () => players.find((p) => p.playerId === myPlayerId)?.teamId ?? "team-1",
@@ -69,26 +139,31 @@ function TeamOrderTabs({
           <li className={styles.orderEmpty}>Nobody's joined this team yet.</li>
         ) : (
           order.map(({ player, isUpNow, isUpNext }, index) => (
-            <li
+            <PlayerRow
               key={player.playerId}
+              player={player}
+              myPlayerId={myPlayerId}
               className={isUpNow ? styles.orderItemUpNow : isUpNext ? styles.orderItemUpNext : styles.orderItem}
-            >
-              <span className={styles.orderPosition}>{index + 1}</span>
-              <span className={styles.orderName}>
-                {player.displayName}
-                {player.playerId === myPlayerId ? " (you)" : ""}
-              </span>
-              {isUpNow && (
-                <span className={styles.orderBadgeNow} data-testid="order-badge-up-now">
-                  Up now
-                </span>
-              )}
-              {isUpNext && (
-                <span className={styles.orderBadgeNext} data-testid="order-badge-up-next">
-                  Up next
-                </span>
-              )}
-            </li>
+              expanded={expandedPlayerId === player.playerId}
+              justSentProps={propsJustSentTo === player.playerId}
+              onToggle={() => onToggleExpanded(player.playerId)}
+              onGiveProps={() => onGiveProps(player.playerId)}
+              leading={<span className={styles.orderPosition}>{index + 1}</span>}
+              trailing={
+                <>
+                  {isUpNow && (
+                    <span className={styles.orderBadgeNow} data-testid="order-badge-up-now">
+                      Up now
+                    </span>
+                  )}
+                  {isUpNext && (
+                    <span className={styles.orderBadgeNext} data-testid="order-badge-up-next">
+                      Up next
+                    </span>
+                  )}
+                </>
+              }
+            />
           ))
         )}
       </ol>
@@ -137,6 +212,16 @@ export function PlayView(): JSX.Element {
   // the "your-prompt" handling below — never put into the shared store,
   // which every client (including teammates and the TV) also reads.
   const [currentPrompt, setCurrentPrompt] = useState<{ turnId: string; promptId: string; text: string } | null>(null);
+  // Only one player's row — in the lobby roster or the team-order list,
+  // whichever's showing — is ever expanded at a time, shared across both
+  // since they're never both on screen together anyway (lobby vs.
+  // in-progress).
+  const [expandedPlayerId, setExpandedPlayerId] = useState<string | null>(null);
+  // Brief local confirmation that a "Give Props" tap actually sent —
+  // there's no other feedback on the sender's own screen, since the
+  // applaud animation itself only plays on the host's TV.
+  const [propsJustSentTo, setPropsJustSentTo] = useState<string | null>(null);
+  const propsSentTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const restoreAttempted = useRef(false);
   const secondsRemaining = useCountdown(activeTurn?.endsAt ?? null);
@@ -144,6 +229,12 @@ export function PlayView(): JSX.Element {
   useEffect(() => {
     if (!activeTurn) setCurrentPrompt(null);
   }, [activeTurn]);
+
+  useEffect(() => {
+    return () => {
+      if (propsSentTimeoutRef.current) clearTimeout(propsSentTimeoutRef.current);
+    };
+  }, []);
 
   /** Shared by the normal join flow and session restore: reacts to the messages every socket can receive regardless of how it was opened. Returns true if it fully handled the message. */
   function handleCommonMessage(message: ServerToClientMessage, socket: WebSocket): boolean {
@@ -331,6 +422,19 @@ export function PlayView(): JSX.Element {
     send(socketRef.current, { type: "mark-skip", roomId, playerId, turnId: activeTurn.turnId });
   }
 
+  function onToggleExpanded(targetPlayerId: string): void {
+    setExpandedPlayerId((current) => (current === targetPlayerId ? null : targetPlayerId));
+  }
+
+  /** Anyone can give anyone (including themselves) props, any time — a crowd-reaction cue, not a turn action. The host's TV does the actual celebrating (an applaud flood on that player's tile); see shared/contracts/wsMessages.ts's "props-given". */
+  function onGiveProps(targetPlayerId: string): void {
+    if (!socketRef.current || !roomId) return;
+    send(socketRef.current, { type: "give-props", roomId, playerId: targetPlayerId });
+    setPropsJustSentTo(targetPlayerId);
+    if (propsSentTimeoutRef.current) clearTimeout(propsSentTimeoutRef.current);
+    propsSentTimeoutRef.current = setTimeout(() => setPropsJustSentTo(null), 1500);
+  }
+
   if (restoring) {
     return (
       <main className={styles.container}>
@@ -479,7 +583,16 @@ export function PlayView(): JSX.Element {
           </div>
         )}
 
-        <TeamOrderTabs players={players} teamNextIndex={teamNextIndex} activeTurn={activeTurn} myPlayerId={playerId} />
+        <TeamOrderTabs
+          players={players}
+          teamNextIndex={teamNextIndex}
+          activeTurn={activeTurn}
+          myPlayerId={playerId}
+          expandedPlayerId={expandedPlayerId}
+          propsJustSentTo={propsJustSentTo}
+          onToggleExpanded={onToggleExpanded}
+          onGiveProps={onGiveProps}
+        />
 
         <button className={styles.leaveButton} onClick={onLeave} data-testid="leave-button">
           Leave game
@@ -546,12 +659,26 @@ export function PlayView(): JSX.Element {
 
       <ul className={styles.roster} data-testid="player-roster">
         {players.map((p) => (
-          <li key={p.playerId}>
-            {p.displayName}
-            {p.teamId ? ` — ${p.teamId === "team-1" ? "Team 1" : "Team 2"}` : ""}
-            {p.playerId === playerId ? " (you)" : ""}
-            {` — ${p.promptCount}/${PROMPTS_PER_PLAYER} prompts`}
-          </li>
+          <PlayerRow
+            key={p.playerId}
+            player={p}
+            myPlayerId={playerId}
+            className={styles.rosterRow}
+            expanded={expandedPlayerId === p.playerId}
+            justSentProps={propsJustSentTo === p.playerId}
+            onToggle={() => onToggleExpanded(p.playerId)}
+            onGiveProps={() => onGiveProps(p.playerId)}
+            trailing={
+              <>
+                {p.teamId && (
+                  <span className={styles.playerRowTeam}>{p.teamId === "team-1" ? "Team 1" : "Team 2"}</span>
+                )}
+                <span className={styles.playerRowPrompts}>
+                  {p.promptCount}/{PROMPTS_PER_PLAYER} prompts
+                </span>
+              </>
+            }
+          />
         ))}
       </ul>
 

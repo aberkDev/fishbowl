@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState, type FormEvent } from "react";
+import { Suspense, lazy, useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { cancelRoom, createRoom, resolveJoinCode } from "../api/client";
 import { connectToRoomResilient, type ConnectionStatus, type ResilientConnection } from "../ws/socket";
@@ -78,9 +78,30 @@ export function HostView(): JSX.Element {
   // (connectionBanner below) while actually disconnected, so it stays
   // invisible the rest of the time.
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("connected");
+  // A player's tile floods with applauding emoji for a couple seconds
+  // whenever they're given props (see "props-given" in handleSocketMessage
+  // below) — keyed by an incrementing trigger id per player rather than a
+  // plain boolean, so two "Give Props" taps in quick succession each
+  // restart the animation instead of the second one being a no-op.
+  const [propsFlood, setPropsFlood] = useState<Record<string, number>>({});
+  const propsFloodTimeoutsRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const socketRef = useRef<ResilientConnection | null>(null);
   const activeTurnIdRef = useRef<string | null>(null);
   const secondsRemaining = useCountdown(activeTurn?.endsAt ?? null);
+
+  function triggerPropsFlood(targetPlayerId: string): void {
+    setPropsFlood((prev) => ({ ...prev, [targetPlayerId]: (prev[targetPlayerId] ?? 0) + 1 }));
+    const existingTimeout = propsFloodTimeoutsRef.current[targetPlayerId];
+    if (existingTimeout) clearTimeout(existingTimeout);
+    propsFloodTimeoutsRef.current[targetPlayerId] = setTimeout(() => {
+      setPropsFlood((prev) => {
+        const next = { ...prev };
+        delete next[targetPlayerId];
+        return next;
+      });
+      delete propsFloodTimeoutsRef.current[targetPlayerId];
+    }, 2200);
+  }
 
   useEffect(() => {
     activeTurnIdRef.current = activeTurn?.turnId ?? null;
@@ -88,9 +109,11 @@ export function HostView(): JSX.Element {
   }, [activeTurn?.turnId]);
 
   useEffect(() => {
+    const propsFloodTimeouts = propsFloodTimeoutsRef.current;
     return () => {
       socketRef.current?.close();
       stopGameShowMusic();
+      for (const timeout of Object.values(propsFloodTimeouts)) clearTimeout(timeout);
     };
   }, []);
 
@@ -127,6 +150,8 @@ export function HostView(): JSX.Element {
       applyRoomState(message.state);
     } else if (message.type === "prompt-resolved" && message.outcome === "correct" && message.turnId === activeTurnIdRef.current) {
       setCorrectPrompts((prev) => [...prev, message.text ?? "(a correct guess)"]);
+    } else if (message.type === "props-given") {
+      triggerPropsFlood(message.playerId);
     }
   }
 
@@ -314,6 +339,7 @@ export function HostView(): JSX.Element {
             score={scores["team-1"]}
             activeTurn={activeTurn}
             nextIndex={teamNextIndex["team-1"]}
+            propsFlood={propsFlood}
           />
 
           <main className={styles.lobby}>
@@ -472,6 +498,7 @@ export function HostView(): JSX.Element {
             score={scores["team-2"]}
             activeTurn={activeTurn}
             nextIndex={teamNextIndex["team-2"]}
+            propsFlood={propsFlood}
           />
         </div>
       )}
@@ -499,6 +526,7 @@ function TeamPanel({
   score,
   activeTurn,
   nextIndex,
+  propsFlood,
 }: {
   side: "left" | "right";
   teamId: TeamId;
@@ -508,6 +536,8 @@ function TeamPanel({
   score: number;
   activeTurn: ActiveTurnProjection | null;
   nextIndex: number;
+  /** playerId -> an incrementing trigger id; see triggerPropsFlood in HostView. */
+  propsFlood: Record<string, number>;
 }): JSX.Element {
   const order = computeTeamOrder(players, teamId, nextIndex, activeTurn);
   const sideClass = side === "left" ? styles.teamPanelLeft : styles.teamPanelRight;
@@ -525,30 +555,46 @@ function TeamPanel({
         {order.length === 0 ? (
           <li className={styles.teamPanelEmpty}>Waiting for players…</li>
         ) : (
-          order.map(({ player, isUpNow, isUpNext }) => (
-            <li
-              key={player.playerId}
-              className={
-                isUpNow ? styles.teamPanelItemUpNow : isUpNext ? styles.teamPanelItemUpNext : styles.teamPanelItem
-              }
-            >
-              <span className={styles.teamPanelName}>{player.displayName}</span>
-              {isLive ? (
-                <>
-                  {isUpNow && (
-                    <span className={styles.teamPanelBadgeNow} data-testid={`up-now-${teamId}`}>
-                      Up now
-                    </span>
-                  )}
-                  {isUpNext && <span className={styles.teamPanelBadgeNext}>Up next</span>}
-                </>
-              ) : (
-                <span className={styles.teamPanelPromptCount}>
-                  {player.promptCount}/{PROMPTS_PER_PLAYER}
-                </span>
-              )}
-            </li>
-          ))
+          order.map(({ player, isUpNow, isUpNext }) => {
+            const floodTrigger = propsFlood[player.playerId];
+            return (
+              <li
+                key={player.playerId}
+                className={
+                  isUpNow ? styles.teamPanelItemUpNow : isUpNext ? styles.teamPanelItemUpNext : styles.teamPanelItem
+                }
+              >
+                <span className={styles.teamPanelName}>{player.displayName}</span>
+                {isLive ? (
+                  <>
+                    {isUpNow && (
+                      <span className={styles.teamPanelBadgeNow} data-testid={`up-now-${teamId}`}>
+                        Up now
+                      </span>
+                    )}
+                    {isUpNext && <span className={styles.teamPanelBadgeNext}>Up next</span>}
+                  </>
+                ) : (
+                  <span className={styles.teamPanelPromptCount}>
+                    {player.promptCount}/{PROMPTS_PER_PLAYER}
+                  </span>
+                )}
+                {/* Keyed by the trigger id itself (not just the playerId)
+                    so a second "Give Props" tap remounts this and restarts
+                    the animation, even if it arrives while the first
+                    flood's still fading out. */}
+                {floodTrigger != null && (
+                  <div key={floodTrigger} className={styles.propsFlood} data-testid={`props-flood-${player.playerId}`} aria-hidden="true">
+                    {Array.from({ length: 6 }).map((_, i) => (
+                      <span key={i} className={styles.propsFloodEmoji} style={{ "--i": i } as CSSProperties}>
+                        👏
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </li>
+            );
+          })
         )}
       </ol>
     </aside>

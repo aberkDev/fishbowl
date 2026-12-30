@@ -130,6 +130,39 @@ describe("PlayView", () => {
     expect(screen.getByText(/2\/3 prompts/)).toBeInTheDocument();
   });
 
+  it("expands one lobby roster row at a time and lets you give that player props", async () => {
+    render(
+      <MemoryRouter>
+        <PlayView />
+      </MemoryRouter>,
+    );
+    await joinThenSetRoster([
+      { playerId: "player-1", displayName: "Aunt Carol", teamId: null, promptCount: 0 },
+      { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-1", promptCount: 2 },
+    ]);
+
+    expect(screen.queryByTestId("give-props-button-player-1")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("give-props-button-player-2")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("player-row-player-1"));
+    expect(screen.getByTestId("give-props-button-player-1")).toBeInTheDocument();
+    expect(screen.queryByTestId("give-props-button-player-2")).not.toBeInTheDocument();
+
+    // Opening a second row closes the first — only one at a time.
+    await userEvent.click(screen.getByTestId("player-row-player-2"));
+    expect(screen.queryByTestId("give-props-button-player-1")).not.toBeInTheDocument();
+    expect(screen.getByTestId("give-props-button-player-2")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("give-props-button-player-2"));
+    expect(send).toHaveBeenCalledWith(expect.anything(), { type: "give-props", roomId: "room-1", playerId: "player-2" });
+    expect(screen.getByTestId("give-props-button-player-2")).toHaveTextContent("Sent!");
+    expect(screen.getByTestId("give-props-button-player-2")).toBeDisabled();
+
+    // Clicking the row's own header again (not just a second row) closes it too.
+    await userEvent.click(screen.getByTestId("player-row-player-2"));
+    expect(screen.queryByTestId("give-props-button-player-2")).not.toBeInTheDocument();
+  });
+
   it("shows a done message once a player has submitted all 3 prompts", () => {
     useFishbowlStore.setState({
       roomId: "room-1",
@@ -578,6 +611,52 @@ describe("PlayView", () => {
     await waitFor(() => expect(screen.getByTestId("team-order-list")).toHaveTextContent("Uncle Bob"));
     expect(screen.queryByTestId("order-badge-up-now")).not.toBeInTheDocument(); // it's not team-2's turn
     expect(screen.getByTestId("order-badge-up-next")).toBeInTheDocument(); // but Uncle Bob is next up for team-2
+  });
+
+  it("also lets you expand a row and give props from the in-progress team-order list", async () => {
+    render(
+      <MemoryRouter>
+        <PlayView />
+      </MemoryRouter>,
+    );
+    await joinThenSetRoster([
+      { playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 },
+      { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-2", promptCount: 3 },
+    ]);
+
+    lastOnMessage?.({
+      type: "room-state",
+      roomId: "room-1",
+      state: {
+        roomId: "room-1",
+        joinCode: "ABCD",
+        status: "in-progress",
+        players: [
+          { playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 },
+          { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-2", promptCount: 3 },
+        ],
+        currentRound: 1,
+        scores: { "team-1": 0, "team-2": 0 },
+        activeTurn: {
+          turnId: "turn-1",
+          round: 1,
+          teamId: "team-1",
+          clueGiverPlayerId: "player-1",
+          startedAt: null,
+          endsAt: null,
+          secondsAllotted: 45,
+          skipsRemaining: 1,
+          promptsRemainingInRound: 5,
+        },
+        teamNextIndex: { "team-1": 0, "team-2": 0 },
+      },
+    });
+
+    await waitFor(() => expect(screen.getByTestId("team-order-list")).toHaveTextContent("Aunt Carol"));
+    await userEvent.click(screen.getByTestId("player-row-player-1"));
+    await userEvent.click(screen.getByTestId("give-props-button-player-1"));
+
+    expect(send).toHaveBeenCalledWith(expect.anything(), { type: "give-props", roomId: "room-1", playerId: "player-1" });
   });
 
   it("shows final scores and declares a winner once the game is completed", () => {

@@ -202,7 +202,71 @@
 }
 
 .roster li {
-  padding: 0.3rem 0;
+  padding: 0;
+}
+
+.rosterRow {
+  border-radius: 12px;
+}
+
+/* ---- Expandable player rows (lobby roster + team-order list) ---- */
+
+.playerRowHeader {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: none;
+  border: none;
+  border-radius: 12px;
+  padding: 0.5rem 0.75rem;
+  cursor: pointer;
+}
+
+.playerRowName {
+  flex: 1;
+}
+
+.playerRowTeam {
+  font-size: 0.8rem;
+  opacity: 0.75;
+}
+
+.playerRowPrompts {
+  font-size: 0.8rem;
+  opacity: 0.75;
+}
+
+.playerRowExpanded {
+  padding: 0 0.75rem 0.65rem;
+}
+
+.givePropsButton {
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  padding: 0.45rem 1rem;
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+  background: linear-gradient(180deg, #ffe9a8 0%, #ff8c1a 100%);
+  color: #1c3a52;
+  box-shadow: 0 3px 0 #b85f10;
+  transition: transform 0.08s ease;
+}
+
+.givePropsButton:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.givePropsButton:disabled {
+  opacity: 0.7;
+  cursor: default;
+  background: linear-gradient(180deg, #c9f2d2 0%, #4fae6a 100%);
+  box-shadow: 0 3px 0 #2c7a46;
 }
 
 /* ---- In-progress: round + score header ---- */
@@ -444,10 +508,6 @@
 .orderItem,
 .orderItemUpNow,
 .orderItemUpNext {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  padding: 0.6rem 0.75rem;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.07);
 }
