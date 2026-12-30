@@ -24,6 +24,8 @@ section 11.
 | REST vs. realtime split | REST: create room, submit prompts, fetch results/history. WebSocket: broadcast live state, relay in-turn actions (correct/skip/buzz) |
 | Integration platforms | None — confirmed no external integrations needed (no SMS/email/payments/etc.) |
 | Repo layout | Single monorepo, one top-level dir per component: `frontend/`, `backend/`, each independently buildable/testable |
+| Deployable unit | **Single container** (repo-root `Dockerfile`) — the Fastify backend serves the built frontend's static files directly (see `backend/src/app.ts`'s `registerFrontend`), rather than running a separate nginx container for it. Revisited after the initial two-container scaffold; chosen for simplicity at this project's scale (one Cloud Run service, no CORS/cross-origin-WS config to get right). `frontend/` and `backend/` remain independently *buildable/testable* in CI — only the deployable artifact is combined. Local dev is unaffected: Vite's dev server still runs separately for fast reload. |
+| CI/CD pipeline | **Single workflow** (`.github/workflows/ci-cd.yml`) — backend and frontend each get their own lint/test/coverage job, feeding one combined build-and-deploy pipeline for the single container above. Every test run publishes a readable, per-test-case listing (name + pass/fail) to the GitHub Actions job summary and Checks tab via JUnit output, not just a pass/fail count. |
 
 ## 3. Test strategy
 
@@ -83,8 +85,18 @@ for the monorepo, committed to a local git repo (branch `main`). Resolved during
 
 - **Data model (section 5): final.** Event-log design kept as built (append-only `events` collection
   + projections) — confirmed, not revisiting.
-- **Deploy target: Cloud Run on GCP** — confirmed, wired into both `.github/workflows/*.yml`.
+- **Deploy target: Cloud Run on GCP** — confirmed, wired into `.github/workflows/ci-cd.yml`.
 - **CSS Modules / Zustand** (section 2) — no objection raised; in active use, builds and tests pass.
+- **Single container, single CI/CD workflow** (section 2) — collapsed from the original two-container
+  (backend + nginx-serving-frontend) / three-workflow scaffold at the user's request, once the project
+  was past Hello World scale. Verified by actually building and running the combined image against a
+  real Mongo container and curling `/hello`, `/`, `/host`, `/play`, a static asset, and `/docs` — not
+  just reviewed. Caught and fixed a real latent bug doing this: `shared/` had no `package.json` of its
+  own, so TypeScript's module-type detection fell back to the repo root's (CommonJS-default)
+  `package.json`, compiling `shared/contracts/wsMessages.ts` as CJS while the backend's own code
+  compiled as ESM — Node's loader only surfaces this mismatch at real runtime (`node dist/...`), not in
+  dev (`tsx`) or in tests (vitest's own transform), which is exactly why it went unnoticed until this
+  container was actually run end to end. Fixed with `shared/package.json` (`{"type": "module"}`).
 
 Still genuinely blocked on the user's own accounts/credentials (cannot be done by the agent):
 
@@ -100,6 +112,7 @@ Still genuinely blocked on the user's own accounts/credentials (cannot be done b
 Everything else — REST/WebSocket contract, self-hosted Swagger docs, host-auth gating (proven to
 return 401 without a token), the feature-flag seam (proven to gate `/hello`'s response), all three
 test tiers (unit, functional incl. real Testcontainers Mongo and a real `ws` client, plus the
-CI-wired coverage gate), Dockerfiles, and the D2 diagrams — is built and proven at Hello World scale.
-What's left before Phase 5 can be *fully* proven in DEV/PROD is exactly the three items above, plus
-actually running the CI/CD pipeline once a GitHub remote exists.
+CI-wired coverage gate and a JUnit test-case report published per run), the single combined
+`Dockerfile`, and the D2 diagrams — is built and proven at Hello World scale and beyond. What's left
+before Phase 5 can be *fully* proven in DEV/PROD is exactly the three items above, plus actually
+running the CI/CD pipeline's deploy stages once a container registry and Cloud Run project exist.

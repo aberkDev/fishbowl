@@ -1,0 +1,144 @@
+name: ci-cd
+
+# One pipeline for the whole monorepo: lint/test/coverage for each
+# component, then (on main only) build the single combined container —
+# the Fastify backend serves the built frontend itself; see the
+# repo-root Dockerfile and backend/src/app.ts's registerFrontend — and
+# run it through the deploy stages. Nothing here is split across
+# multiple workflow files anymore.
+#
+# Deploy target: Cloud Run on GCP (confirmed — pairs with Google as the IdP).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  checks: write
+  pull-requests: write
+
+jobs:
+  backend-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: backend/package-lock.json
+      - run: npm install
+      - run: npm run build
+      - name: Lint (static analysis)
+        run: npm run lint
+      - name: Unit + functional tests, coverage gate enforced
+        # Thresholds live in vitest.config.ts and fail this step (and the
+        # job) if not met — see that file for the real numbers and why.
+        # Always run (even after a test failure) so the report step below
+        # still gets a JUnit file to publish instead of nothing at all.
+        run: npm test -- --coverage
+      # PLACEHOLDER: add a dedicated SAST scan (e.g. CodeQL or Semgrep)
+      # once the team settles on one; ESLint above covers style/correctness
+      # but not security-focused static analysis.
+      - name: Upload JUnit test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-results
+          path: backend/test-results/junit.xml
+      - name: Publish a readable test case listing
+        if: always()
+        uses: mikepenz/action-junit-report@v4
+        with:
+          check_name: "Backend test results"
+          report_paths: backend/test-results/junit.xml
+          job_summary: true
+          detailed_summary: true
+          include_passed: true
+          require_tests: true
+
+  frontend-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm install
+      - run: npm run build
+      - name: Lint (static analysis)
+        run: npm run lint
+      - name: Unit + functional tests, coverage gate enforced
+        # Thresholds live in vite.config.ts and fail this step (and the
+        # job) if not met — see that file for the real numbers and why.
+        run: npm test -- --coverage
+      # PLACEHOLDER: add a dedicated SAST scan (e.g. CodeQL or Semgrep)
+      # once the team settles on one; ESLint above covers style/correctness
+      # but not security-focused static analysis.
+      - name: Upload JUnit test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-test-results
+          path: frontend/test-results/junit.xml
+      - name: Publish a readable test case listing
+        if: always()
+        uses: mikepenz/action-junit-report@v4
+        with:
+          check_name: "Frontend test results"
+          report_paths: frontend/test-results/junit.xml
+          job_summary: true
+          detailed_summary: true
+          include_passed: true
+          require_tests: true
+
+  push-image:
+    needs: [backend-test, frontend-test]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t "$IMAGE" .
+        env:
+          # PLACEHOLDER: replace with the real container registry URL
+          IMAGE: PLACEHOLDER_REGISTRY/fishbowl:${{ github.sha }}
+      - name: Push image
+        run: echo "PLACEHOLDER - authenticate to registry and docker push $IMAGE"
+
+  deploy-dev:
+    needs: push-image
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - run: echo "PLACEHOLDER - deploy to Cloud Run (DEV), service name/project ID TBD"
+
+  integration-tests:
+    needs: deploy-dev
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "PLACEHOLDER - run Playwright user-journey suite (/host + /play) against DEV"
+
+  deploy-qa:
+    needs: integration-tests
+    runs-on: ubuntu-latest
+    environment: qa
+    steps:
+      - run: echo "PLACEHOLDER - promote DEV image to QA (manual approval gate via GitHub environment protection rules)"
+
+  deploy-prod:
+    needs: deploy-qa
+    runs-on: ubuntu-latest
+    environment: prod
+    steps:
+      - run: echo "PLACEHOLDER - progressive rollout to PROD on Cloud Run (e.g. traffic splitting)"

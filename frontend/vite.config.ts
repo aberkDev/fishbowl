@@ -16,6 +16,11 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./test/setup.ts"],
     include: ["test/**/*.test.{ts,tsx}"],
+    // JUnit output feeds the CI workflow's test-report step, which
+    // publishes every test case's name/result as a readable GitHub Check
+    // and job summary — not just a pass/fail count.
+    reporters: ["default", "junit"],
+    outputFile: { junit: "./test-results/junit.xml" },
     coverage: {
       provider: "v8",
       reporter: ["text", "lcov"],
