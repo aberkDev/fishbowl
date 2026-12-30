@@ -1,14 +1,14 @@
 import { playAudioUrl, stopAudioPlayback } from "./audioPlayback";
-import { synthesizeLineUrl } from "./fishVoiceSynth";
 
 /**
- * Each fish's line is voiced with real neural text-to-speech, synthesized
- * on the fly in the browser (see fishVoiceSynth.ts) for a genuinely
- * distinct, natural-sounding voice per fish. The browser's own Web
- * Speech API is kept only as a last-resort fallback — no third-party
- * service, no API key, nothing to stand up server-side — for whenever
- * synthesis itself isn't available (offline on first use, no
- * WASM/OPFS support, etc.).
+ * Each fish's line is voiced from a real prerecorded clip (see
+ * public/audio/fish-script/ and tools/generate-audio/ for how those are
+ * made — genuinely realistic neural voices, not synthesized live during
+ * the party) so each fish sounds like a distinct, natural voice. Only if
+ * a clip is missing (e.g. a line was added/edited since the clips were
+ * last generated) does this fall back to the browser's own Web Speech
+ * API, which is the much more robotic voice — that fallback exists so a
+ * new/edited line still gets spoken at all, not as the normal path.
  */
 
 const FALLBACK_VOICE_PROFILES = [
@@ -63,13 +63,10 @@ async function speakViaBrowserSynthesis(fishIndex: number, text: string): Promis
   });
 }
 
-/** Resolves once the line finishes (synthesized neural voice, or the speech-synthesis fallback) — lets a caller await one line at a time. */
+/** Resolves once the line finishes (its recorded clip, or the speech-synthesis fallback) — lets a caller await one line at a time. */
 export async function speakLine(fishIndex: number, lineId: string, text: string): Promise<void> {
-  const url = await synthesizeLineUrl(fishIndex, lineId, text);
-  if (url) {
-    const played = await playAudioUrl(url);
-    if (played) return;
-  }
+  const played = await playAudioUrl(`/audio/fish-script/${lineId}.wav`);
+  if (played) return;
 
   await speakViaBrowserSynthesis(fishIndex, text);
 }

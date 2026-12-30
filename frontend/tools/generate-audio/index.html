@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>fishbowl — generate fish voice clips</title>
+  </head>
+  <body style="font-family: system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem">
+    <h1>Generate fish voice clips</h1>
+    <p>
+      One-time (or whenever the script changes) content tool — not part of the real game. It
+      synthesizes every line in <code>src/host/fishScript.ts</code> with a real neural voice per
+      fish, right here in this browser, and downloads each as <code>&lt;id&gt;.wav</code>.
+    </p>
+    <p>
+      After it finishes: move the downloaded files into
+      <code>frontend/public/audio/fish-script/</code>. Your browser may ask once whether to allow
+      multiple downloads from this page — allow it, or the later clips won't save.
+    </p>
+    <button id="generate">Generate &amp; download all clips</button>
+    <pre
+      id="log"
+      style="white-space: pre-wrap; margin-top: 1rem; background: #f4f4f4; padding: 1rem; border-radius: 8px; min-height: 2rem"
+    ></pre>
+    <script type="module" src="./generate.ts"></script>
+  </body>
+</html>

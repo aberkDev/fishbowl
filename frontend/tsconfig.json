@@ -13,5 +13,5 @@
     "isolatedModules": true,
     "noEmit": true
   },
-  "include": ["src", "test", "../shared"]
+  "include": ["src", "test", "tools", "../shared"]
 }
