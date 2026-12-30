@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { HostView } from "../src/routes/HostView";
 import { useFishbowlStore } from "../src/state/store";
 import { cancelRoom, createRoom, resolveJoinCode } from "../src/api/client";
+import { connectToRoom } from "../src/ws/socket";
+import type { ServerToClientMessage } from "../../shared/contracts/wsMessages";
 
 // The 3D backdrop needs a real WebGL context — stubbed here for the same
 // reason as other components; see src/three/** coverage exclude notes.
@@ -282,7 +284,7 @@ describe("HostView", () => {
     expect(screen.queryByTestId("up-now-banner")).not.toBeInTheDocument();
   });
 
-  it("shows the round, score, and pending clue-giver by name — never any prompt text", async () => {
+  it("shows the round and pending clue-giver by name, with no correct prompts yet — never any prompt text", async () => {
     render(
       <MemoryRouter>
         <HostView />
@@ -312,8 +314,9 @@ describe("HostView", () => {
       teamNextIndex: { "team-1": 0, "team-2": 0 },
     });
 
-    await waitFor(() => expect(screen.getByTestId("turn-pending")).toHaveTextContent("Aunt Carol"));
+    await waitFor(() => expect(screen.getByTestId("up-now-banner")).toHaveTextContent("Aunt Carol"));
     expect(screen.getByTestId("round-corner")).toHaveTextContent("Round 1 — Taboo");
+    expect(screen.getByTestId("correct-prompts-empty")).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/elephant|prompt text/i);
     // Nothing's actually ticking yet — the big top-center timer only
     // shows up once the clue-giver has started their turn.
@@ -401,11 +404,88 @@ describe("HostView", () => {
       teamNextIndex: { "team-1": 0, "team-2": 0 },
     });
 
-    await waitFor(() => expect(screen.getByTestId("turn-in-progress")).toHaveTextContent("Aunt Carol"));
-    expect(screen.getByTestId("turn-in-progress")).toHaveTextContent("3 prompts left");
-    expect(screen.getByTestId("countdown")).toBeInTheDocument();
-    expect(screen.getByTestId("scoreboard")).toHaveTextContent("Team 1: 2");
+    await waitFor(() => expect(screen.getByTestId("countdown")).toBeInTheDocument());
     expect(screen.getByTestId("up-now-banner")).toHaveTextContent("Aunt Carol");
+    expect(screen.getByTestId("game-status")).toHaveTextContent("3 left this round");
+    expect(screen.getByTestId("correct-prompts-empty")).toBeInTheDocument();
+  });
+
+  it("builds up a live list of this turn's correct prompts from prompt-resolved broadcasts, resetting on the next turn", async () => {
+    render(
+      <MemoryRouter>
+        <HostView />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByTestId("start-button"));
+    await waitFor(() => expect(screen.getByTestId("join-code")).toHaveTextContent("ABCD"));
+
+    // .at(-1), not [0] — connectToRoom's mock call history isn't reset
+    // between tests, so earlier tests' calls are still in there too.
+    const calls = vi.mocked(connectToRoom).mock.calls;
+    const onMessage = calls[calls.length - 1][1];
+    function send(message: ServerToClientMessage): void {
+      act(() => onMessage(message));
+    }
+
+    useFishbowlStore.getState().applyRoomState({
+      roomId: "room-1",
+      joinCode: "ABCD",
+      status: "in-progress",
+      players: [{ playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 }],
+      currentRound: 1,
+      scores: { "team-1": 0, "team-2": 0 },
+      activeTurn: {
+        turnId: "turn-1",
+        round: 1,
+        teamId: "team-1",
+        clueGiverPlayerId: "player-1",
+        startedAt: new Date().toISOString(),
+        endsAt: new Date(Date.now() + 30_000).toISOString(),
+        secondsAllotted: 45,
+        skipsRemaining: 1,
+        promptsRemainingInRound: 3,
+      },
+      teamNextIndex: { "team-1": 0, "team-2": 0 },
+    });
+    await waitFor(() => expect(screen.getByTestId("correct-prompts-empty")).toBeInTheDocument());
+
+    send({ type: "prompt-resolved", roomId: "room-1", turnId: "turn-1", promptId: "p1", outcome: "correct", text: "Elephant" });
+    // A skip shouldn't show up in the correct-prompts feed at all.
+    send({ type: "prompt-resolved", roomId: "room-1", turnId: "turn-1", promptId: "p2", outcome: "skipped" });
+    // Stale/mismatched turnId (e.g. a late message from a just-ended turn) must be ignored too.
+    send({ type: "prompt-resolved", roomId: "room-1", turnId: "some-other-turn", promptId: "p3", outcome: "correct", text: "Should not appear" });
+    send({ type: "prompt-resolved", roomId: "room-1", turnId: "turn-1", promptId: "p4", outcome: "correct", text: "Giraffe" });
+
+    await waitFor(() => expect(screen.getByTestId("correct-prompts-list")).toHaveTextContent("Elephant"));
+    const list = screen.getByTestId("correct-prompts-list");
+    expect(list).toHaveTextContent("Giraffe");
+    expect(list).not.toHaveTextContent("Should not appear");
+    expect(screen.queryByTestId("correct-prompts-empty")).not.toBeInTheDocument();
+
+    // A new turn starting (different turnId) clears the feed again.
+    useFishbowlStore.getState().applyRoomState({
+      roomId: "room-1",
+      joinCode: "ABCD",
+      status: "in-progress",
+      players: [{ playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 }],
+      currentRound: 1,
+      scores: { "team-1": 2, "team-2": 0 },
+      activeTurn: {
+        turnId: "turn-2",
+        round: 1,
+        teamId: "team-2",
+        clueGiverPlayerId: "player-2",
+        startedAt: null,
+        endsAt: null,
+        secondsAllotted: 45,
+        skipsRemaining: 1,
+        promptsRemainingInRound: 1,
+      },
+      teamNextIndex: { "team-1": 0, "team-2": 0 },
+    });
+
+    await waitFor(() => expect(screen.getByTestId("correct-prompts-empty")).toBeInTheDocument());
+    expect(screen.queryByTestId("correct-prompts-list")).not.toBeInTheDocument();
   });
 
   it("shows who's up now and who's up next, right under the timer, once a turn is active", async () => {

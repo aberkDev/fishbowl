@@ -275,6 +275,59 @@
   padding: 1rem 1.5rem;
   background: rgba(0, 0, 0, 0.4);
   border-radius: 12px;
+  min-width: min(90vw, 420px);
+  max-width: min(90vw, 560px);
+}
+
+.correctPromptsHeading {
+  margin: 0 0 0.6rem;
+  font-size: 1.1rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.correctPromptsRemaining {
+  font-weight: 500;
+  opacity: 0.7;
+  font-size: 0.9rem;
+}
+
+.correctPromptsEmpty {
+  margin: 0;
+  opacity: 0.6;
+  font-style: italic;
+}
+
+.correctPromptsList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.correctPromptsItem {
+  padding: 0.4rem 0.75rem;
+  border-radius: 8px;
+  background: rgba(255, 215, 122, 0.16);
+  box-shadow: 0 0 0 1px rgba(255, 215, 122, 0.4) inset;
+  font-size: 1.05rem;
+  font-weight: 600;
+  animation: correctPromptPopIn 0.25s ease-out;
+}
+
+@keyframes correctPromptPopIn {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 /* Which round it is and what kind of round that is — pinned to the

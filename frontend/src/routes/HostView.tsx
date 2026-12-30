@@ -13,6 +13,7 @@ import {
   PROMPTS_PER_PLAYER,
   type ActiveTurnProjection,
   type PlayerProjection,
+  type ServerToClientMessage,
   type TeamId,
 } from "../../../shared/contracts/wsMessages";
 import styles from "./HostView.module.css";
@@ -60,8 +61,22 @@ export function HostView(): JSX.Element {
   const [showRecoverForm, setShowRecoverForm] = useState(false);
   const [recoverCode, setRecoverCode] = useState("");
   const [recovering, setRecovering] = useState(false);
+  // The prompts correctly guessed so far *this turn* — not part of
+  // RoomStateProjection (that only ever carries the cumulative score),
+  // so this is built up live from "prompt-resolved" broadcasts rather
+  // than read out of the store. Reset below the moment the active
+  // turn's id changes. A host that recovers mid-turn (see onRecover)
+  // won't see anything correctly guessed before it reconnected — only
+  // live broadcasts from here on populate this, by design.
+  const [correctPrompts, setCorrectPrompts] = useState<string[]>([]);
   const socketRef = useRef<WebSocket | null>(null);
+  const activeTurnIdRef = useRef<string | null>(null);
   const secondsRemaining = useCountdown(activeTurn?.endsAt ?? null);
+
+  useEffect(() => {
+    activeTurnIdRef.current = activeTurn?.turnId ?? null;
+    setCorrectPrompts([]);
+  }, [activeTurn?.turnId]);
 
   useEffect(() => {
     return () => {
@@ -91,6 +106,21 @@ export function HostView(): JSX.Element {
     };
   }, [joinCode, status]);
 
+  /**
+   * One handler for every message this screen's socket can receive,
+   * shared by onStart and onRecover below. Besides the usual room-state
+   * pushes, this is also where the live "correct prompts this turn"
+   * feed gets built up — "prompt-resolved" broadcasts never land in
+   * RoomStateProjection, only here.
+   */
+  function handleSocketMessage(message: ServerToClientMessage): void {
+    if (message.type === "room-state") {
+      applyRoomState(message.state);
+    } else if (message.type === "prompt-resolved" && message.outcome === "correct" && message.turnId === activeTurnIdRef.current) {
+      setCorrectPrompts((prev) => [...prev, message.text ?? "(a correct guess)"]);
+    }
+  }
+
   async function onStart(): Promise<void> {
     // Started synchronously, inside this click handler's own call stack
     // and before any `await` — browsers only allow audio to start from a
@@ -101,9 +131,7 @@ export function HostView(): JSX.Element {
     try {
       const room = await createRoom("Host");
       setRoom(room.roomId, room.joinCode);
-      socketRef.current = connectToRoom(room.roomId, (message) => {
-        if (message.type === "room-state") applyRoomState(message.state);
-      });
+      socketRef.current = connectToRoom(room.roomId, handleSocketMessage);
     } catch (err) {
       setError(`Could not start a room: ${String(err)}`);
     } finally {
@@ -139,9 +167,7 @@ export function HostView(): JSX.Element {
         return;
       }
       setRoom(resolved.roomId, code);
-      socketRef.current = connectToRoom(resolved.roomId, (message) => {
-        if (message.type === "room-state") applyRoomState(message.state);
-      });
+      socketRef.current = connectToRoom(resolved.roomId, handleSocketMessage);
       setShowRecoverForm(false);
       setRecoverCode("");
     } catch (err) {
@@ -370,22 +396,40 @@ export function HostView(): JSX.Element {
                 </p>
               </div>
             )}
+            {/* Who's up, the timer, and each team's score all live
+                elsewhere now (the top bar and the side panels) — this
+                center spot is just a live recap of what's actually been
+                guessed right so far this turn, which isn't shown
+                anywhere else. */}
             {status === "in-progress" && (
               <div data-testid="game-status" className={styles.turnStatus}>
-                <p data-testid="scoreboard">
-                  Team 1: {scores["team-1"]} — Team 2: {scores["team-2"]}
-                </p>
                 {!activeTurn ? (
                   <p data-testid="waiting-for-turn">Waiting for the next turn…</p>
-                ) : activeTurn.startedAt == null ? (
-                  <p data-testid="turn-pending">
-                    {playerName(players, activeTurn.clueGiverPlayerId)} ({teamLabel(activeTurn.teamId)}) is about to start their turn.
-                  </p>
                 ) : (
-                  <p data-testid="turn-in-progress">
-                    {playerName(players, activeTurn.clueGiverPlayerId)} ({teamLabel(activeTurn.teamId)}) —{" "}
-                    {activeTurn.promptsRemainingInRound} prompt{activeTurn.promptsRemainingInRound === 1 ? "" : "s"} left this round.
-                  </p>
+                  <>
+                    <p className={styles.correctPromptsHeading}>
+                      Correct this turn
+                      {activeTurn.promptsRemainingInRound != null && (
+                        <span className={styles.correctPromptsRemaining}>
+                          {" "}
+                          · {activeTurn.promptsRemainingInRound} left this round
+                        </span>
+                      )}
+                    </p>
+                    {correctPrompts.length === 0 ? (
+                      <p className={styles.correctPromptsEmpty} data-testid="correct-prompts-empty">
+                        Nothing yet…
+                      </p>
+                    ) : (
+                      <ul className={styles.correctPromptsList} data-testid="correct-prompts-list">
+                        {correctPrompts.map((text, index) => (
+                          <li key={index} className={styles.correctPromptsItem}>
+                            {text}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </>
                 )}
               </div>
             )}
