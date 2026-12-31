@@ -190,6 +190,21 @@ jobs:
           cache-dependency-path: e2e/package-lock.json
       - run: npm install
       - run: npx playwright install --with-deps chromium
+      - name: Wait for the fresh Cloud Run revision to actually answer
+        # No min-instances is set, so right after deploy there's a real
+        # chance of a cold start on the first request(s) — give it a
+        # moment to spin up before the timed test run, rather than
+        # letting that one-time delay eat into a test's own timeout.
+        run: |
+          for i in $(seq 1 20); do
+            if curl -sf -o /dev/null "${{ needs.deploy.outputs.url }}/hello"; then
+              echo "service is up"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "service never answered health check" >&2
+          exit 1
       - name: Full-browser user-journey suite (/host + /play), against the just-deployed instance
         env:
           E2E_BASE_URL: ${{ needs.deploy.outputs.url }}

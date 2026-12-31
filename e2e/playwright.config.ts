@@ -16,8 +16,8 @@ export default defineConfig({
   // simulated players each doing their own real WebSocket round trip
   // before the next step can compound well past what a snappy local
   // run would need.
-  timeout: 90_000,
-  expect: { timeout: 20_000 },
+  timeout: 120_000,
+  expect: { timeout: 30_000 },
   fullyParallel: true,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
