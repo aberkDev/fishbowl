@@ -77,6 +77,31 @@ export async function cancelRoom(roomId: RoomId): Promise<boolean> {
   return true;
 }
 
+export type AdjustScoreResult =
+  | { ok: true; scores: Scores }
+  | { ok: false; reason: "no-such-room" | "not-in-progress" };
+
+/**
+ * Host-only manual correction — a "-1 Penalty" (e.g. unsportsmanlike
+ * conduct), or undoing one with "+1" — for whatever a host can't fix any
+ * other way. Clamped so a team's score never drops below zero. Only
+ * allowed while a game is actually "in-progress": the lobby has no score
+ * to correct, and the final score shouldn't move once the game (and its
+ * end-of-game summary) is "completed".
+ */
+export async function adjustScore(roomId: RoomId, teamId: TeamId, delta: 1 | -1): Promise<AdjustScoreResult> {
+  const room = await collections.rooms().findOne({ roomId, status: { $ne: "cancelled" } });
+  if (!room) return { ok: false, reason: "no-such-room" };
+  if (room.status !== "in-progress") return { ok: false, reason: "not-in-progress" };
+
+  const scores = (room.scores as Scores | undefined) ?? { "team-1": 0, "team-2": 0 };
+  const newScore = Math.max(0, scores[teamId] + delta);
+  await collections.rooms().updateOne({ roomId }, { $set: { [`scores.${teamId}`]: newScore } });
+  await appendEvent(roomId, "score-adjusted", { teamId, delta, newScore });
+
+  return { ok: true, scores: { ...scores, [teamId]: newScore } };
+}
+
 export async function addPlayer(roomId: RoomId, displayName: string): Promise<string | null> {
   if (!(await roomExists(roomId))) return null;
 

@@ -562,6 +562,84 @@
   text-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
 }
 
+/* A host-only correction row, tucked right under the score — the penalty
+   is a plain visible button, but the "+1" (see .scoreBonusButton) stays
+   out of sight behind its own toggle until actually needed. */
+.scoreAdjustRow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  margin: 0 0 0.75rem;
+}
+
+.scorePenaltyButton {
+  font: inherit;
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  color: #fff6e6;
+  background: rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.08s ease;
+}
+
+.scorePenaltyButton:hover:not(:disabled) {
+  background: rgba(163, 41, 26, 0.55);
+}
+
+.scorePenaltyButton:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.scorePenaltyButton:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* The deliberately unobtrusive reveal control for the hidden "+1" — a
+   plain small dot-dot-dot, not a button that invites tapping on its own. */
+.scoreBonusToggle {
+  font: inherit;
+  font-size: 0.7rem;
+  line-height: 1;
+  padding: 0.3rem 0.45rem;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  color: rgba(255, 246, 230, 0.45);
+  background: transparent;
+  cursor: pointer;
+}
+
+.scoreBonusToggle:hover {
+  color: rgba(255, 246, 230, 0.8);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.scoreBonusButton {
+  font: inherit;
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  color: #0a1a29;
+  background: var(--panel-accent, #ffd77a);
+  cursor: pointer;
+  transition: transform 0.08s ease;
+}
+
+.scoreBonusButton:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.scoreBonusButton:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .teamPanelList {
   list-style: none;
   margin: 0;

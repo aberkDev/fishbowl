@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { HostView } from "../src/routes/HostView";
 import { useFishbowlStore } from "../src/state/store";
 import { useMuteStore } from "../src/host/muteStore";
-import { cancelRoom, createRoom, resolveJoinCode, skipWaitingTurn } from "../src/api/client";
+import { adjustScore, cancelRoom, createRoom, resolveJoinCode, skipWaitingTurn } from "../src/api/client";
 import { connectToRoomResilient } from "../src/ws/socket";
 import type { ServerToClientMessage } from "../../shared/contracts/wsMessages";
 
@@ -41,6 +41,7 @@ vi.mock("../src/api/client", () => ({
   cancelRoom: vi.fn(async () => undefined),
   resolveJoinCode: vi.fn(async () => null),
   skipWaitingTurn: vi.fn(async () => undefined),
+  adjustScore: vi.fn(async () => ({ scores: { "team-1": 0, "team-2": 0 } })),
   // The end-of-game dashboard's own fetch — null keeps it a no-op here,
   // same as a room with nothing to recap; GameSummaryDashboard.test.tsx
   // covers its actual rendering.
@@ -68,12 +69,15 @@ describe("HostView", () => {
       activeTurn: null,
       teamNextIndex: { "team-1": 0, "team-2": 0 },
       latestEventNumber: null,
+      acceptedPromptsThisRound: [],
     });
     startGameShowMusic.mockClear();
     stopGameShowMusic.mockClear();
     useMuteStore.setState({ muted: false });
     vi.mocked(resolveJoinCode).mockReset();
     vi.mocked(resolveJoinCode).mockResolvedValue(null);
+    vi.mocked(adjustScore).mockClear();
+    vi.mocked(adjustScore).mockResolvedValue({ scores: { "team-1": 0, "team-2": 0 } });
   });
 
   it("shows a title screen with a Start button before a room exists", () => {
@@ -247,6 +251,120 @@ describe("HostView", () => {
     expect(screen.getByTestId("team-panel-team-2")).not.toHaveTextContent("Up now");
     // Prompt counts are only meaningful pre-game — gone once scores are live.
     expect(screen.getByTestId("team-panel-team-1")).not.toHaveTextContent("/3");
+  });
+
+  describe("manual score correction (-1 Penalty / hidden +1)", () => {
+    async function renderInProgress(): Promise<void> {
+      render(
+        <MemoryRouter>
+          <HostView />
+        </MemoryRouter>,
+      );
+      await userEvent.click(screen.getByTestId("start-button"));
+      await waitFor(() => expect(screen.getByTestId("join-code")).toHaveTextContent("ABCD"));
+      useFishbowlStore.getState().applyRoomState({
+        roomId: "room-1",
+        joinCode: "ABCD",
+        status: "in-progress",
+        players: [
+          { playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 },
+          { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-2", promptCount: 3 },
+        ],
+        currentRound: 1,
+        scores: { "team-1": 4, "team-2": 2 },
+        activeTurn: null,
+        teamNextIndex: { "team-1": 0, "team-2": 0 },
+      });
+      await waitFor(() => expect(screen.getByTestId("team-score-team-1")).toHaveTextContent("4"));
+    }
+
+    it("shows the -1 Penalty button and a +1 toggle only once the game is in progress, not in the lobby or once it's completed", async () => {
+      render(
+        <MemoryRouter>
+          <HostView />
+        </MemoryRouter>,
+      );
+      await userEvent.click(screen.getByTestId("start-button"));
+      await waitFor(() => expect(screen.getByTestId("join-code")).toHaveTextContent("ABCD"));
+      // Still the lobby — no score, no correction buttons either.
+      expect(screen.queryByTestId("score-penalty-team-1")).not.toBeInTheDocument();
+
+      useFishbowlStore.getState().applyRoomState({
+        roomId: "room-1",
+        joinCode: "ABCD",
+        status: "in-progress",
+        players: [],
+        currentRound: 1,
+        scores: { "team-1": 0, "team-2": 0 },
+        activeTurn: null,
+        teamNextIndex: { "team-1": 0, "team-2": 0 },
+      });
+      await waitFor(() => expect(screen.getByTestId("score-penalty-team-1")).toBeInTheDocument());
+      expect(screen.getByTestId("score-bonus-toggle-team-1")).toBeInTheDocument();
+      // The "+1" itself stays hidden until its toggle is clicked.
+      expect(screen.queryByTestId("score-bonus-team-1")).not.toBeInTheDocument();
+
+      useFishbowlStore.getState().applyRoomState({
+        roomId: "room-1",
+        joinCode: "ABCD",
+        status: "completed",
+        players: [],
+        currentRound: 3,
+        scores: { "team-1": 1, "team-2": 0 },
+        activeTurn: null,
+        teamNextIndex: { "team-1": 0, "team-2": 0 },
+      });
+      // The final score is still shown, but it's no longer correctable.
+      await waitFor(() => expect(screen.getByTestId("team-score-team-1")).toHaveTextContent("1"));
+      expect(screen.queryByTestId("score-penalty-team-1")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("score-bonus-toggle-team-1")).not.toBeInTheDocument();
+    });
+
+    it("sends a -1 penalty for the clicked team's own score, and shows a rejection as an error", async () => {
+      await renderInProgress();
+
+      await userEvent.click(screen.getByTestId("score-penalty-team-2"));
+      await waitFor(() => expect(adjustScore).toHaveBeenCalledWith("room-1", "team-2", -1));
+
+      vi.mocked(adjustScore).mockRejectedValueOnce(new Error("409"));
+      await userEvent.click(screen.getByTestId("score-penalty-team-1"));
+      await waitFor(() => expect(screen.getByTestId("host-error")).toHaveTextContent("Could not adjust Team 1's score"));
+    });
+
+    it("keeps the +1 hidden behind its toggle, reveals it on click, sends the correction, and collapses it again afterward", async () => {
+      await renderInProgress();
+
+      expect(screen.getByTestId("score-bonus-toggle-team-1")).toHaveAttribute("aria-expanded", "false");
+      await userEvent.click(screen.getByTestId("score-bonus-toggle-team-1"));
+      expect(screen.getByTestId("score-bonus-toggle-team-1")).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByTestId("score-bonus-team-1")).toBeInTheDocument();
+      // Revealing one team's +1 doesn't reveal the other's.
+      expect(screen.queryByTestId("score-bonus-team-2")).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByTestId("score-bonus-team-1"));
+      await waitFor(() => expect(adjustScore).toHaveBeenCalledWith("room-1", "team-1", 1));
+      // Used once, it goes back out of sight rather than staying exposed.
+      await waitFor(() => expect(screen.queryByTestId("score-bonus-team-1")).not.toBeInTheDocument());
+      expect(screen.getByTestId("score-bonus-toggle-team-1")).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("disables a team's own buttons while its adjustment is in flight, without affecting the other team's", async () => {
+      await renderInProgress();
+      let resolveAdjust!: (value: { scores: { "team-1": number; "team-2": number } }) => void;
+      vi.mocked(adjustScore).mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveAdjust = resolve;
+        }),
+      );
+
+      await userEvent.click(screen.getByTestId("score-penalty-team-1"));
+      await waitFor(() => expect(screen.getByTestId("score-penalty-team-1")).toBeDisabled());
+      // Team 2's own penalty button is untouched by team 1's in-flight request.
+      expect(screen.getByTestId("score-penalty-team-2")).not.toBeDisabled();
+
+      resolveAdjust({ scores: { "team-1": 3, "team-2": 2 } });
+      await waitFor(() => expect(screen.getByTestId("score-penalty-team-1")).not.toBeDisabled());
+    });
   });
 
   it("shows a scannable join QR code while people are joining, pointing at /play?code=<the join code>", async () => {

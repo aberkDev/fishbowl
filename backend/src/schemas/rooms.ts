@@ -74,6 +74,27 @@ export const skipWaitingTurnResponseSchema = {
   },
 } as const;
 
+export const adjustScoreBodySchema = {
+  type: "object",
+  required: ["teamId", "delta"],
+  properties: {
+    teamId: { type: "string", enum: ["team-1", "team-2"] },
+    // Exactly one point at a time, either direction — a "-1 Penalty" or
+    // undoing one with "+1" — never a bulk adjustment.
+    delta: { type: "number", enum: [1, -1] },
+  },
+} as const;
+
+export const adjustScoreResponseSchema = {
+  type: "object",
+  properties: {
+    scores: {
+      type: "object",
+      properties: { "team-1": { type: "number" }, "team-2": { type: "number" } },
+    },
+  },
+} as const;
+
 export const errorResponseSchema = {
   type: "object",
   properties: {

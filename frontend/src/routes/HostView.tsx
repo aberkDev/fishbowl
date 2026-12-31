@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { cancelRoom, createRoom, resolveJoinCode, skipWaitingTurn } from "../api/client";
+import { adjustScore, cancelRoom, createRoom, resolveJoinCode, skipWaitingTurn } from "../api/client";
 import { connectToRoomResilient, type ConnectionStatus, type ResilientConnection } from "../ws/socket";
 import { useFishbowlStore } from "../state/store";
 import { useCountdown } from "../hooks/useCountdown";
@@ -69,6 +69,14 @@ export function HostView(): JSX.Element {
   const [showRecoverForm, setShowRecoverForm] = useState(false);
   const [recoverCode, setRecoverCode] = useState("");
   const [recovering, setRecovering] = useState(false);
+  // Which team's "-1 Penalty"/"+1" request is currently in flight — disables
+  // that team's own buttons so a slow network can't turn a double-tap into
+  // a double adjustment, without blocking the other team's.
+  const [adjustingScore, setAdjustingScore] = useState<Record<TeamId, boolean>>({ "team-1": false, "team-2": false });
+  // The "+1" correction is deliberately not a plain visible button (see
+  // onToggleBonusReveal) — a small toggle next to the score reveals it per
+  // team, and using it collapses it again rather than leaving it exposed.
+  const [bonusRevealed, setBonusRevealed] = useState<Record<TeamId, boolean>>({ "team-1": false, "team-2": false });
   // The prompts accepted so far *this round*, plus their live reaction
   // tallies — see useRoundPromptFeed. Seeded from the store's own
   // acceptedPromptsThisRound (itself from the latest room-state), so a
@@ -266,6 +274,27 @@ export function HostView(): JSX.Element {
     }
   }
 
+  /** A manual correction for whatever a host can't fix any other way — a "-1 Penalty", or undoing one with "+1". The backend clamps at zero and rejects it outside "in-progress"; the room-state broadcast it sends on success is how this (and every other) screen actually sees the new score, same as skip-waiting-turn. */
+  async function onAdjustScore(teamId: TeamId, delta: 1 | -1): Promise<void> {
+    if (!roomId) return;
+    setAdjustingScore((prev) => ({ ...prev, [teamId]: true }));
+    try {
+      await adjustScore(roomId, teamId, delta);
+    } catch (err) {
+      setError(`Could not adjust ${teamLabel(teamId)}'s score: ${String(err)}`);
+      return;
+    } finally {
+      setAdjustingScore((prev) => ({ ...prev, [teamId]: false }));
+    }
+    // Collapse the "+1" back out of sight once it's actually been used —
+    // it's meant to stay out of the way, not linger exposed.
+    if (delta === 1) setBonusRevealed((prev) => ({ ...prev, [teamId]: false }));
+  }
+
+  function onToggleBonusReveal(teamId: TeamId): void {
+    setBonusRevealed((prev) => ({ ...prev, [teamId]: !prev[teamId] }));
+  }
+
   const byTeam = (teamId: TeamId | null): PlayerProjection[] => players.filter((p) => p.teamId === teamId);
 
   /**
@@ -389,6 +418,11 @@ export function HostView(): JSX.Element {
             activeTurn={activeTurn}
             nextIndex={teamNextIndex["team-1"]}
             propsFlood={propsFlood}
+            canAdjustScore={status === "in-progress"}
+            adjustingScore={adjustingScore["team-1"]}
+            bonusRevealed={bonusRevealed["team-1"]}
+            onToggleBonusReveal={() => onToggleBonusReveal("team-1")}
+            onAdjustScore={(delta) => onAdjustScore("team-1", delta)}
           />
 
           <main className={styles.lobby}>
@@ -579,6 +613,11 @@ export function HostView(): JSX.Element {
             activeTurn={activeTurn}
             nextIndex={teamNextIndex["team-2"]}
             propsFlood={propsFlood}
+            canAdjustScore={status === "in-progress"}
+            adjustingScore={adjustingScore["team-2"]}
+            bonusRevealed={bonusRevealed["team-2"]}
+            onToggleBonusReveal={() => onToggleBonusReveal("team-2")}
+            onAdjustScore={(delta) => onAdjustScore("team-2", delta)}
           />
         </div>
       )}
@@ -607,6 +646,11 @@ function TeamPanel({
   activeTurn,
   nextIndex,
   propsFlood,
+  canAdjustScore,
+  adjustingScore,
+  bonusRevealed,
+  onToggleBonusReveal,
+  onAdjustScore,
 }: {
   side: "left" | "right";
   teamId: TeamId;
@@ -618,6 +662,13 @@ function TeamPanel({
   nextIndex: number;
   /** playerId -> an incrementing trigger id; see triggerPropsFlood in HostView. */
   propsFlood: Record<string, number>;
+  /** Only while the game is actually "in-progress" — the backend itself also rejects an adjustment in the lobby or after "completed", but there's no reason to show buttons for an action that'll just 409. */
+  canAdjustScore: boolean;
+  adjustingScore: boolean;
+  /** Whether this team's hidden "+1" correction is currently revealed — see onToggleBonusReveal in HostView. */
+  bonusRevealed: boolean;
+  onToggleBonusReveal: () => void;
+  onAdjustScore: (delta: 1 | -1) => void;
 }): JSX.Element {
   const order = computeTeamOrder(players, teamId, nextIndex, activeTurn);
   const sideClass = side === "left" ? styles.teamPanelLeft : styles.teamPanelRight;
@@ -627,9 +678,45 @@ function TeamPanel({
     <aside className={`${styles.teamPanel} ${sideClass} ${accentClass}`} data-testid={`team-panel-${teamId}`}>
       <h2 className={styles.teamPanelLabel}>{label}</h2>
       {isLive && (
-        <p className={styles.teamPanelScore} data-testid={`team-score-${teamId}`}>
-          {score}
-        </p>
+        <>
+          <p className={styles.teamPanelScore} data-testid={`team-score-${teamId}`}>
+            {score}
+          </p>
+          {canAdjustScore && (
+            <div className={styles.scoreAdjustRow}>
+              <button
+                type="button"
+                className={styles.scorePenaltyButton}
+                onClick={() => onAdjustScore(-1)}
+                disabled={adjustingScore}
+                data-testid={`score-penalty-${teamId}`}
+              >
+                −1 Penalty
+              </button>
+              <button
+                type="button"
+                className={styles.scoreBonusToggle}
+                onClick={onToggleBonusReveal}
+                aria-expanded={bonusRevealed}
+                aria-label={`${bonusRevealed ? "Hide" : "Show"} +1 correction for ${label}`}
+                data-testid={`score-bonus-toggle-${teamId}`}
+              >
+                ⋯
+              </button>
+              {bonusRevealed && (
+                <button
+                  type="button"
+                  className={styles.scoreBonusButton}
+                  onClick={() => onAdjustScore(1)}
+                  disabled={adjustingScore}
+                  data-testid={`score-bonus-${teamId}`}
+                >
+                  +1
+                </button>
+              )}
+            </div>
+          )}
+        </>
       )}
       <ol className={styles.teamPanelList}>
         {order.length === 0 ? (

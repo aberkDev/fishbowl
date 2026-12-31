@@ -1,5 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import {
+  adjustScoreBodySchema,
+  adjustScoreResponseSchema,
   cancelRoomResponseSchema,
   createRoomBodySchema,
   createRoomResponseSchema,
@@ -11,7 +13,7 @@ import {
   skipWaitingTurnResponseSchema,
 } from "../schemas/rooms.js";
 import { requireHostAuth } from "../auth/googleAuth.js";
-import { cancelRoom, createRoom, findRoomByJoinCode, getGameSummary } from "../rooms/roomService.js";
+import { adjustScore, cancelRoom, createRoom, findRoomByJoinCode, getGameSummary } from "../rooms/roomService.js";
 import { skipWaitingTurn } from "../rooms/gameEngine.js";
 import { broadcastRoomCancelled, broadcastRoomState } from "../ws/gameSocket.js";
 
@@ -137,6 +139,45 @@ export async function roomRoutes(app: FastifyInstance): Promise<void> {
 
       await broadcastRoomState(roomId);
       reply.send({ skipped: true, clueGiverPlayerId: result.clueGiverPlayerId });
+    },
+  );
+
+  app.post(
+    "/rooms/:roomId/adjust-score",
+    {
+      schema: {
+        description:
+          "Host-only: manually adjust a team's score by exactly +1 or -1 (a \"-1 Penalty\", or undoing one) — clamped so it never drops below zero. Only while the game is in progress, not the lobby or after it's completed.",
+        tags: ["rooms"],
+        params: roomIdParamsSchema,
+        body: adjustScoreBodySchema,
+        response: {
+          200: adjustScoreResponseSchema,
+          401: errorResponseSchema,
+          404: errorResponseSchema,
+          409: errorResponseSchema,
+        },
+        security: [{ googleIdToken: [] }],
+      },
+    },
+    async (request, reply) => {
+      const host = await requireHostAuth(request, reply);
+      if (!host) return; // requireHostAuth already sent the 401
+
+      const { roomId } = request.params as { roomId: string };
+      const { teamId, delta } = request.body as { teamId: "team-1" | "team-2"; delta: 1 | -1 };
+      const result = await adjustScore(roomId, teamId, delta);
+      if (!result.ok) {
+        if (result.reason === "no-such-room") {
+          reply.code(404).send({ error: "no such room" });
+        } else {
+          reply.code(409).send({ error: "the game isn't in progress" });
+        }
+        return;
+      }
+
+      await broadcastRoomState(roomId);
+      reply.send({ scores: result.scores });
     },
   );
 

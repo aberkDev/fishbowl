@@ -1,5 +1,5 @@
 import { defaultHttpBaseUrl } from "../lib/backendUrl";
-import type { GameSummaryProjection } from "../../../shared/contracts/wsMessages";
+import type { GameSummaryProjection, Scores, TeamId } from "../../../shared/contracts/wsMessages";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? defaultHttpBaseUrl();
 
@@ -68,6 +68,27 @@ export async function skipWaitingTurn(roomId: string, hostIdToken?: string): Pro
     },
   });
   if (!response.ok) throw new Error(`POST /rooms/:roomId/skip-waiting-turn failed: ${response.status}`);
+}
+
+/**
+ * Host-only manual score correction — a "-1 Penalty", or undoing one with
+ * "+1" — clamped server-side so a team's score never drops below zero.
+ * Rejected with a 409 outside "in-progress" (nothing to correct in the
+ * lobby, and the final score shouldn't move once the game's completed).
+ * Same room-state-broadcast-is-the-source-of-truth pattern as
+ * skipWaitingTurn — this call's own return value isn't otherwise used.
+ */
+export async function adjustScore(roomId: string, teamId: TeamId, delta: 1 | -1, hostIdToken?: string): Promise<{ scores: Scores }> {
+  const response = await fetch(`${API_BASE_URL}/rooms/${encodeURIComponent(roomId)}/adjust-score`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(hostIdToken ? { Authorization: `Bearer ${hostIdToken}` } : {}),
+    },
+    body: JSON.stringify({ teamId, delta }),
+  });
+  if (!response.ok) throw new Error(`POST /rooms/:roomId/adjust-score failed: ${response.status}`);
+  return response.json();
 }
 
 export type SubmitPromptResult =
