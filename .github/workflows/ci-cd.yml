@@ -220,3 +220,19 @@ jobs:
           name: playwright-report
           path: e2e/playwright-report/
           retention-days: 14
+      - name: Upload JUnit test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-test-results
+          path: e2e/test-results/junit.xml
+      - name: Publish a readable test case listing
+        if: always()
+        uses: mikepenz/action-junit-report@v4
+        with:
+          check_name: "Integration (Playwright) test results"
+          report_paths: e2e/test-results/junit.xml
+          job_summary: true
+          detailed_summary: true
+          include_passed: true
+          require_tests: true
