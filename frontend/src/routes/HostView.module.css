@@ -209,6 +209,11 @@
    host-only escape hatch, not a prominent gameplay control, so it sits
    right in the banner rather than demanding its own spot on screen. */
 .skipWaitingTurnButton {
+  /* .topBar (its ancestor) is pointer-events: none so the rest of its
+     purely informational content lets clicks through to the 3D backdrop
+     underneath — this is the one actual control that's ever lived in
+     there, so it has to explicitly opt back in. */
+  pointer-events: auto;
   margin-top: 0.2rem;
   font: inherit;
   font-size: 0.8rem;
