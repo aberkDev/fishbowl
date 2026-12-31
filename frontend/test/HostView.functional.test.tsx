@@ -63,6 +63,7 @@ describe("HostView", () => {
       scores: { "team-1": 0, "team-2": 0 },
       activeTurn: null,
       teamNextIndex: { "team-1": 0, "team-2": 0 },
+      latestEventNumber: null,
     });
     startGameShowMusic.mockClear();
     stopGameShowMusic.mockClear();

@@ -114,7 +114,13 @@ export interface RoomStateProjection {
    * this snapshot recognize, later, whether it's since fallen behind
    * (see "status-check"/"status-check-result" below and
    * connectToRoomResilient on the frontend) without needing to diff the
-   * snapshot's own contents.
+   * snapshot's own contents. Also doubles as an ordering key: a
+   * REST-triggered broadcast (e.g. prompt submission) reads then sends
+   * this projection as two separate steps, so two concurrent writers'
+   * own round trips can be delivered out of order — useFishbowlStore's
+   * applyRoomState uses this field to drop a snapshot strictly older
+   * than one it's already applied, rather than letting a late-arriving
+   * stale one undo a fresher count on screen.
    */
   latestEventNumber?: number;
 }

@@ -34,6 +34,17 @@ interface FishbowlState {
   activeTurn: ActiveTurnProjection | null;
   /** Per team: the index into that team's own roster (joinedAt order) of whoever's up now/next for them — see ActiveTurnProjection's doc comment on the server side. */
   teamNextIndex: Record<TeamId, number>;
+  /**
+   * The latestEventNumber of the most recent room-state actually applied —
+   * not exposed to components, just applyRoomState's own ordering check.
+   * A REST-triggered broadcast (e.g. prompt submission) reads the room's
+   * state and sends it as two separate steps, so two concurrent
+   * submissions' own read+send round trips can finish, and arrive at a
+   * client, in either order. Without this, a snapshot captured *before*
+   * another player's prompt landed could still be delivered *after* one
+   * that already included it, undoing that player's count on screen.
+   */
+  latestEventNumber: number | null;
 
   setRoom: (roomId: string, joinCode: string) => void;
   setPlayerId: (playerId: string) => void;
@@ -44,7 +55,7 @@ interface FishbowlState {
 const ZERO_SCORES: Scores = { "team-1": 0, "team-2": 0 };
 const ZERO_ROTATION: Record<TeamId, number> = { "team-1": 0, "team-2": 0 };
 
-export const useFishbowlStore = create<FishbowlState>((set) => ({
+export const useFishbowlStore = create<FishbowlState>((set, get) => ({
   helloMessage: null,
   setHelloMessage: (message) => set({ helloMessage: message }),
 
@@ -57,10 +68,17 @@ export const useFishbowlStore = create<FishbowlState>((set) => ({
   scores: ZERO_SCORES,
   activeTurn: null,
   teamNextIndex: ZERO_ROTATION,
+  latestEventNumber: null,
 
   setRoom: (roomId, joinCode) => set({ roomId, joinCode }),
   setPlayerId: (playerId) => set({ playerId }),
-  applyRoomState: (state) =>
+  applyRoomState: (state) => {
+    const current = get().latestEventNumber;
+    // Only ever skip a snapshot strictly older than one already applied —
+    // a hand-built fixture omitting latestEventNumber (undefined) still
+    // applies normally, same as an equal or newer one does.
+    if (current != null && state.latestEventNumber != null && state.latestEventNumber < current) return;
+
     set({
       roomId: state.roomId,
       joinCode: state.joinCode,
@@ -70,7 +88,9 @@ export const useFishbowlStore = create<FishbowlState>((set) => ({
       scores: state.scores,
       activeTurn: state.activeTurn,
       teamNextIndex: state.teamNextIndex,
-    }),
+      latestEventNumber: state.latestEventNumber ?? current,
+    });
+  },
   leaveRoom: () =>
     set({
       roomId: null,
@@ -82,5 +102,6 @@ export const useFishbowlStore = create<FishbowlState>((set) => ({
       scores: ZERO_SCORES,
       activeTurn: null,
       teamNextIndex: ZERO_ROTATION,
+      latestEventNumber: null,
     }),
 }));
