@@ -7,8 +7,9 @@ import { SKIPS_PER_TURN, TURN_SECONDS, type RoundOrdinal, type TeamId } from "..
  * round 3 (one-word) all draw from the SAME set of submitted prompts,
  * reshuffled fresh at the start of each round — nothing repeats within a
  * round (a correct guess removes it for the rest of that round; a skip
- * only requeues it at the back), but every prompt is back in play again
- * next round.
+ * only requeues it at the back, same as a timeout interrupting someone
+ * mid-prompt does — see handleTimeout), but every prompt is back in play
+ * again next round.
  *
  * Teams alternate every turn; each team has its own rotation pointer
  * (`team1NextIndex`/`team2NextIndex` on the room doc) so a team's players
@@ -261,16 +262,35 @@ export async function resolvePrompt(
   const room = await collections.rooms().findOne({ roomId });
   if (!room?.activeTurnId || room.activeTurnId !== turnId) return { ok: false, reason: "no-active-turn" };
 
-  const turn = await collections.turns().findOne({ turnId });
-  if (!turn) return { ok: false, reason: "no-active-turn" };
-  if (turn.clueGiverPlayerId !== playerId) return { ok: false, reason: "not-your-turn" };
-  if (!turn.startedAt) return { ok: false, reason: "not-started" };
-  if (!turn.currentPromptId) return { ok: false, reason: "no-current-prompt" };
-  if (outcome === "skipped" && (turn.skipsRemaining as number) <= 0) return { ok: false, reason: "no-skips-left" };
+  const turnBefore = await collections.turns().findOne({ turnId });
+  if (!turnBefore) return { ok: false, reason: "no-active-turn" };
+  if (turnBefore.clueGiverPlayerId !== playerId) return { ok: false, reason: "not-your-turn" };
+  if (!turnBefore.startedAt) return { ok: false, reason: "not-started" };
+  if (outcome === "skipped" && (turnBefore.skipsRemaining as number) <= 0) return { ok: false, reason: "no-skips-left" };
 
-  const round = turn.round as RoundOrdinal;
-  const teamId = turn.teamId as TeamId;
-  const promptId = turn.currentPromptId as string;
+  // Atomically "claim" whichever prompt is dealt right now, clearing it
+  // in the same write — so two mark-correct/mark-skip calls racing for
+  // this turn (an impatient double-tap landing before the first tap's
+  // own response has visibly changed anything, say) can't both resolve
+  // the same dealt prompt. A plain read-then-later-write (what this
+  // used to be) lets both calls read the same currentPromptId before
+  // either's write lands, each independently scoring it, appending its
+  // own "prompt-correct"/"prompt-skipped" event, and popping its own
+  // "next" prompt off the queue — a real production bug: the same
+  // accepted prompt showing up more than once in the round's accepted
+  // list, extra points for one real guess, and prompts consumed from
+  // the queue faster than they were actually resolved. The loser of this
+  // claim instead sees currentPromptId already cleared and is rejected
+  // with "no-current-prompt", same as if there were genuinely nothing to
+  // resolve.
+  const claimed = await collections
+    .turns()
+    .findOneAndUpdate({ turnId, currentPromptId: { $ne: null } }, { $set: { currentPromptId: null } }, { returnDocument: "before" });
+  if (!claimed?.currentPromptId) return { ok: false, reason: "no-current-prompt" };
+
+  const round = claimed.round as RoundOrdinal;
+  const teamId = claimed.teamId as TeamId;
+  const promptId = claimed.currentPromptId as string;
   const promptDoc = await collections.prompts().findOne({ roomId, promptId });
   const promptText = (promptDoc?.text as string | undefined) ?? "";
 
@@ -292,10 +312,11 @@ export async function resolvePrompt(
   }
 
   if (queue.length === 0) {
-    await collections.turns().updateOne({ turnId }, { $set: { currentPromptId: null, endedAt: new Date(), endReason: "round-complete" } });
+    // currentPromptId is already null — the atomic claim above cleared it.
+    await collections.turns().updateOne({ turnId }, { $set: { endedAt: new Date(), endReason: "round-complete" } });
     await appendEvent(roomId, "turn-ended", { turnId, reason: "round-complete" });
 
-    const endsAt = turn.endsAt as Date;
+    const endsAt = claimed.endsAt as Date;
     const remainingSeconds = Math.max(0, Math.round((endsAt.getTime() - Date.now()) / 1000));
     const gameEnded = await endRound(roomId, round, { playerId, teamId, secondsAllotted: remainingSeconds });
 
@@ -336,6 +357,19 @@ export async function handleTimeout(roomId: string, turnId: string): Promise<Tim
   await appendEvent(roomId, "turn-ended", { turnId, reason: "timeout" });
 
   const round = turn.round as RoundOrdinal;
+
+  // Whatever prompt was still "in hand" — dealt but neither correct nor
+  // skipped — when the clock ran out goes back into the round's queue,
+  // same as an explicit skip does, rather than being lost for the rest
+  // of the round. Requeued at the back, same spot a skip lands it, so
+  // it comes back around for whoever's up next instead of disappearing.
+  const strandedPromptId = turn.currentPromptId as string | null;
+  if (strandedPromptId) {
+    const roundDoc = await collections.rounds().findOne({ roomId, round, endedAt: null });
+    const queue: string[] = [...((roundDoc?.queue as string[] | undefined) ?? []), strandedPromptId];
+    await collections.rounds().updateOne({ roomId, round, endedAt: null }, { $set: { queue } });
+  }
+
   const finishedTeamId = turn.teamId as TeamId;
   const nextTeamId: TeamId = finishedTeamId === "team-1" ? "team-2" : "team-1";
 

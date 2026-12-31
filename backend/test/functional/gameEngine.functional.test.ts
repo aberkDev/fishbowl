@@ -353,7 +353,7 @@ describe("round-by-round gameplay", () => {
     const acceptedFirstId = firstResolved.promptId;
     current = await nextMessage(clueGiver); // your-prompt (second prompt)
     await nextMessage(clueGiver); // room-state
-    await recordPromptReaction(roomId, acceptedFirstId, "😂");
+    await recordPromptReaction(roomId, acceptedFirstId, team2Ids[0], "😂");
 
     // A second client connecting now — standing in for a refreshed phone
     // or TV, or a dropped socket reconnecting — should see the accepted
@@ -542,6 +542,127 @@ describe("round-by-round gameplay", () => {
         secondsAllotted: 45,
       });
     }
+    socket.close();
+  }, 10_000);
+
+  it("requeues the dealt-but-unresolved prompt on a timeout, instead of losing it from the round", async () => {
+    const { roomId, team1Ids, team2Ids } = await setUpRoom(["Aunt Carol"], ["Uncle Bob"]);
+    await submitPrompt(roomId, team1Ids[0], "A rubber chicken");
+    await submitPrompt(roomId, team1Ids[0], "A garden gnome");
+    await submitPrompt(roomId, team1Ids[0], "A disco ball");
+    await startGame(roomId, team1Ids[0]);
+
+    const socket = connect(roomId);
+    await open(socket);
+    await nextMessage(socket); // initial room-state
+
+    process.env.TURN_TIMER_TEST_MS = "80"; // only this one turn's timer fires fast
+    socket.send(JSON.stringify({ type: "start-turn", roomId, playerId: team1Ids[0] }));
+
+    const carolsPrompt = await nextMessage(socket);
+    expect(carolsPrompt.type).toBe("your-prompt");
+    await nextMessage(socket); // turn-started
+
+    const roomStateAfterStart = await nextMessage(socket);
+    expect(roomStateAfterStart.type).toBe("room-state");
+    if (roomStateAfterStart.type === "room-state") {
+      // 2 still queued + the 1 just dealt to Carol — all 3 still in play.
+      expect(roomStateAfterStart.state.activeTurn?.promptsRemainingInRound).toBe(3);
+    }
+    // Only safe to restore now — see the sibling timeout test above for why.
+    process.env.TURN_TIMER_TEST_MS = "600000";
+
+    const turnEnded = await nextMessage(socket);
+    expect(turnEnded).toMatchObject({ type: "turn-ended", roomId, reason: "timeout" });
+
+    const roomStateAfterTimeout = await nextMessage(socket);
+    expect(roomStateAfterTimeout.type).toBe("room-state");
+    if (roomStateAfterTimeout.type === "room-state") {
+      expect(roomStateAfterTimeout.state.activeTurn).toMatchObject({ teamId: "team-2", clueGiverPlayerId: team2Ids[0] });
+      // Carol's dealt-but-unresolved prompt went back into the round's
+      // pool rather than vanishing — still all 3 in play.
+      expect(roomStateAfterTimeout.state.activeTurn?.promptsRemainingInRound).toBe(3);
+    }
+
+    // Bob now plays the rest of the round out, guessing correctly every
+    // time, to prove every one of the 3 submitted prompts — including
+    // the one Carol had in hand when her clock ran out — is eventually
+    // accepted exactly once, never lost and never repeated.
+    socket.send(JSON.stringify({ type: "start-turn", roomId, playerId: team2Ids[0] }));
+    let current = await nextMessage(socket);
+    expect(current.type).toBe("your-prompt");
+    await nextMessage(socket); // turn-started
+    await nextMessage(socket); // room-state
+
+    const acceptedOrder: string[] = [];
+    for (;;) {
+      if (current.type !== "your-prompt") throw new Error("expected your-prompt");
+      const { promptId, turnId } = current;
+      socket.send(JSON.stringify({ type: "mark-correct", roomId, playerId: team2Ids[0], turnId }));
+
+      const resolved = await nextMessage(socket);
+      expect(resolved).toMatchObject({ type: "prompt-resolved", promptId, outcome: "correct" });
+      acceptedOrder.push(promptId);
+
+      const next = await nextMessage(socket);
+      if (next.type === "your-prompt") {
+        current = next;
+        await nextMessage(socket); // room-state
+        continue;
+      }
+      expect(next).toMatchObject({ type: "turn-ended", reason: "round-complete" });
+      await nextMessage(socket); // round-ended
+      break;
+    }
+
+    expect(acceptedOrder).toHaveLength(3);
+    expect(new Set(acceptedOrder).size).toBe(3); // nothing repeated
+    expect(acceptedOrder).toContain(carolsPrompt.type === "your-prompt" ? carolsPrompt.promptId : undefined); // Carol's own dealt prompt was never lost
+
+    socket.close();
+  }, 10_000);
+
+  it("rejects a second mark-correct for the same turn racing right behind the first, instead of double-resolving the same prompt", async () => {
+    const { roomId, team1Ids } = await setUpRoom(["Aunt Carol"], ["Uncle Bob"]);
+    await submitPrompt(roomId, team1Ids[0], "A rubber chicken");
+    await submitPrompt(roomId, team1Ids[0], "A garden gnome");
+    await startGame(roomId, team1Ids[0]);
+
+    const socket = connect(roomId);
+    await open(socket);
+    await nextMessage(socket); // initial room-state
+
+    socket.send(JSON.stringify({ type: "start-turn", roomId, playerId: team1Ids[0] }));
+    const dealt = await nextMessage(socket);
+    expect(dealt.type).toBe("your-prompt");
+    await nextMessage(socket); // turn-started
+    await nextMessage(socket); // room-state
+    if (dealt.type !== "your-prompt") throw new Error("expected your-prompt");
+
+    // Two mark-correct calls for the exact same turn, sent back-to-back
+    // with no wait in between — simulating an impatient double-tap that
+    // lands before the first tap's own response has visibly changed
+    // anything on screen. Without the atomic claim, both would read the
+    // same stale currentPromptId and each independently resolve it: two
+    // "prompt-correct" events, double the score, and this one prompt
+    // showing up twice in the accepted list. The interleaving of the
+    // winner's broadcasts (prompt-resolved/your-prompt/room-state) and
+    // the loser's rejection isn't fixed, so collect every message this
+    // single pair of calls produces and check the whole set instead of
+    // one fixed position.
+    socket.send(JSON.stringify({ type: "mark-correct", roomId, playerId: team1Ids[0], turnId: dealt.turnId }));
+    socket.send(JSON.stringify({ type: "mark-correct", roomId, playerId: team1Ids[0], turnId: dealt.turnId }));
+
+    const messages = [await nextMessage(socket), await nextMessage(socket), await nextMessage(socket), await nextMessage(socket)];
+
+    const resolved = messages.filter((m) => m.type === "prompt-resolved");
+    expect(resolved).toHaveLength(1); // only one of the two calls actually resolved the prompt
+    expect(resolved[0]).toMatchObject({ promptId: dealt.promptId, outcome: "correct" });
+
+    const errors = messages.filter((m) => m.type === "error");
+    expect(errors).toHaveLength(1); // the other was rejected, not silently duplicated
+    expect(errors[0]).toMatchObject({ message: "no current prompt to resolve" });
+
     socket.close();
   }, 10_000);
 });

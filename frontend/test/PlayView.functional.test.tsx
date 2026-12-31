@@ -745,7 +745,14 @@ describe("PlayView", () => {
     expect(screen.queryByTestId("react-p1-😂")).not.toHaveTextContent(/\d/); // no count shown yet
 
     await userEvent.click(screen.getByTestId("react-p1-😂"));
-    expect(send).toHaveBeenCalledWith(expect.anything(), { type: "react-to-prompt", roomId: "room-1", promptId: "p1", reaction: "😂" });
+    expect(send).toHaveBeenCalledWith(expect.anything(), {
+      type: "react-to-prompt",
+      roomId: "room-1",
+      promptId: "p1",
+      playerId: "player-1",
+      reaction: "😂",
+    });
+    expect(screen.getByTestId("react-p1-😂")).toHaveAttribute("aria-pressed", "true"); // toggled on locally, before the server even replies
 
     lastOnMessage?.({
       type: "prompt-reaction-updated",
@@ -754,6 +761,18 @@ describe("PlayView", () => {
       counts: { "😂": 1, "👍": 0, "👎": 0, "😍": 0, "😴": 0 },
     });
     await waitFor(() => expect(screen.getByTestId("react-p1-😂")).toHaveTextContent("1"));
+
+    // Tapping the same reaction again toggles it back off, locally and
+    // on the next message sent.
+    await userEvent.click(screen.getByTestId("react-p1-😂"));
+    expect(screen.getByTestId("react-p1-😂")).toHaveAttribute("aria-pressed", "false");
+    expect(send).toHaveBeenLastCalledWith(expect.anything(), {
+      type: "react-to-prompt",
+      roomId: "room-1",
+      promptId: "p1",
+      playerId: "player-1",
+      reaction: "😂",
+    });
 
     // A new round resets the feed, same as the host screen.
     lastOnMessage?.({

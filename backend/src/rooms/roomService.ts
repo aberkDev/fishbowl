@@ -296,17 +296,32 @@ function emptyReactionCounts(): PromptReactionCounts {
   return Object.fromEntries(PROMPT_REACTIONS.map((reaction) => [reaction, 0])) as PromptReactionCounts;
 }
 
-/** Persists one more tally for this reaction on this prompt (durable — survives a restart, unlike the in-memory tally this replaced) and returns the prompt's full updated tally, defaulted to 0 for any reaction it's never gotten. Null if the prompt doesn't exist. */
+/** One player's react-to-prompt tap toggles that single reaction for that player on/off (capped at one each — see promptReactions) and persists the prompt's updated tally (durable — survives a restart, unlike the in-memory tally this replaced). `active` says which way *this* tap just went, for the tapping player's own button state. Null if the prompt doesn't exist. */
 export async function recordPromptReaction(
   roomId: RoomId,
   promptId: string,
+  playerId: string,
   reaction: PromptReaction,
-): Promise<PromptReactionCounts | null> {
+): Promise<{ counts: PromptReactionCounts; active: boolean } | null> {
+  const prompt = await collections.prompts().findOne({ roomId, promptId });
+  if (!prompt) return null;
+
+  const existing = await collections.promptReactions().findOne({ roomId, promptId, playerId, reaction });
+  const delta = existing ? -1 : 1;
+  if (existing) {
+    await collections.promptReactions().deleteOne({ _id: existing._id });
+  } else {
+    await collections.promptReactions().insertOne({ roomId, promptId, playerId, reaction });
+  }
+
   const updated = await collections
     .prompts()
-    .findOneAndUpdate({ roomId, promptId }, { $inc: { [`reactionCounts.${reaction}`]: 1 } }, { returnDocument: "after" });
-  if (!updated) return null;
-  return { ...emptyReactionCounts(), ...(updated.reactionCounts as Partial<PromptReactionCounts> | undefined) };
+    .findOneAndUpdate({ roomId, promptId }, { $inc: { [`reactionCounts.${reaction}`]: delta } }, { returnDocument: "after" });
+
+  return {
+    counts: { ...emptyReactionCounts(), ...(updated?.reactionCounts as Partial<PromptReactionCounts> | undefined) },
+    active: !existing,
+  };
 }
 
 /** A "give-props" tap is anonymous and untied to any turn — just a durable count of who's been the *target*, logged to the event stream rather than the player doc itself (same spirit as prompt reactions). Feeds the end-of-game summary's per-player points. */

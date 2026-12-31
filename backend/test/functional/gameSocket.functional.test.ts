@@ -359,19 +359,20 @@ describe("WS /ws/rooms/:roomId", () => {
     socket.close();
   });
 
-  it("broadcasts prompt-reaction-updated with an accumulating tally, to every socket", async () => {
+  it("broadcasts prompt-reaction-updated with an accumulating tally across different players, to every socket", async () => {
     const { roomId } = await createRoom("Host");
-    const playerId = (await addPlayer(roomId, "Aunt Carol")) as string;
-    const { promptId } = (await submitPrompt(roomId, playerId, "A rubber chicken")) as { promptId: string };
+    const carolId = (await addPlayer(roomId, "Aunt Carol")) as string;
+    const bobId = (await addPlayer(roomId, "Uncle Bob")) as string;
+    const { promptId } = (await submitPrompt(roomId, carolId, "A rubber chicken")) as { promptId: string };
     const socket = connect(roomId);
     await open(socket);
-    await expectInitialSnapshot(socket, roomId, 1); // Aunt Carol, added above
+    await expectInitialSnapshot(socket, roomId, 2); // Aunt Carol + Uncle Bob, added above
 
     const watcherSocket = connect(roomId);
     await open(watcherSocket);
-    await expectInitialSnapshot(watcherSocket, roomId, 1);
+    await expectInitialSnapshot(watcherSocket, roomId, 2);
 
-    socket.send(JSON.stringify({ type: "react-to-prompt", roomId, promptId, reaction: "😂" }));
+    socket.send(JSON.stringify({ type: "react-to-prompt", roomId, promptId, playerId: carolId, reaction: "😂" }));
     expect(await nextMessage(socket)).toEqual({
       type: "prompt-reaction-updated",
       roomId,
@@ -385,9 +386,10 @@ describe("WS /ws/rooms/:roomId", () => {
       counts: { "😂": 1, "👍": 0, "👎": 0, "😍": 0, "😴": 0 },
     });
 
-    // A second reaction (even a different emoji, even from a different
-    // socket) adds to the same tally rather than replacing it.
-    watcherSocket.send(JSON.stringify({ type: "react-to-prompt", roomId, promptId, reaction: "👍" }));
+    // A second reaction from a different player (even a different emoji,
+    // even from a different socket) adds to the same tally rather than
+    // replacing it.
+    watcherSocket.send(JSON.stringify({ type: "react-to-prompt", roomId, promptId, playerId: bobId, reaction: "👍" }));
     expect(await nextMessage(socket)).toEqual({
       type: "prompt-reaction-updated",
       roomId,
@@ -399,13 +401,43 @@ describe("WS /ws/rooms/:roomId", () => {
     watcherSocket.close();
   });
 
-  it("errors reacting to a prompt that doesn't exist in the room", async () => {
+  it("toggles a player's own reaction off on a second tap, instead of accumulating it", async () => {
     const { roomId } = await createRoom("Host");
+    const carolId = (await addPlayer(roomId, "Aunt Carol")) as string;
+    const { promptId } = (await submitPrompt(roomId, carolId, "A rubber chicken")) as { promptId: string };
     const socket = connect(roomId);
     await open(socket);
-    await expectInitialSnapshot(socket, roomId, 0);
+    await expectInitialSnapshot(socket, roomId, 1);
 
-    socket.send(JSON.stringify({ type: "react-to-prompt", roomId, promptId: "no-such-prompt", reaction: "😂" }));
+    socket.send(JSON.stringify({ type: "react-to-prompt", roomId, promptId, playerId: carolId, reaction: "😂" }));
+    expect(await nextMessage(socket)).toEqual({
+      type: "prompt-reaction-updated",
+      roomId,
+      promptId,
+      counts: { "😂": 1, "👍": 0, "👎": 0, "😍": 0, "😴": 0 },
+    });
+
+    // Same player, same prompt, same reaction again — un-reacts rather
+    // than incrementing a second time.
+    socket.send(JSON.stringify({ type: "react-to-prompt", roomId, promptId, playerId: carolId, reaction: "😂" }));
+    expect(await nextMessage(socket)).toEqual({
+      type: "prompt-reaction-updated",
+      roomId,
+      promptId,
+      counts: { "😂": 0, "👍": 0, "👎": 0, "😍": 0, "😴": 0 },
+    });
+
+    socket.close();
+  });
+
+  it("errors reacting to a prompt that doesn't exist in the room", async () => {
+    const { roomId } = await createRoom("Host");
+    const playerId = (await addPlayer(roomId, "Aunt Carol")) as string;
+    const socket = connect(roomId);
+    await open(socket);
+    await expectInitialSnapshot(socket, roomId, 1);
+
+    socket.send(JSON.stringify({ type: "react-to-prompt", roomId, promptId: "no-such-prompt", playerId, reaction: "😂" }));
 
     const reply = await nextMessage(socket);
     expect(reply).toEqual({ type: "error", message: "no such prompt in this room" });
@@ -417,7 +449,9 @@ describe("WS /ws/rooms/:roomId", () => {
     await open(socket);
     await nextMessage(socket); // the connect-time "no such room" error
 
-    socket.send(JSON.stringify({ type: "react-to-prompt", roomId: "no-such-room", promptId: "prompt-1", reaction: "😂" }));
+    socket.send(
+      JSON.stringify({ type: "react-to-prompt", roomId: "no-such-room", promptId: "prompt-1", playerId: "whoever", reaction: "😂" }),
+    );
 
     const reply = await nextMessage(socket);
     expect(reply).toEqual({ type: "error", message: "no such room" });
@@ -447,7 +481,7 @@ describe("WS /ws/rooms/:roomId", () => {
     // Confirm the watcher got nothing from that — the next thing it
     // actually does receive is this unrelated broadcast, not a leaked
     // status-check-result.
-    watcherSocket.send(JSON.stringify({ type: "react-to-prompt", roomId, promptId, reaction: "😂" }));
+    watcherSocket.send(JSON.stringify({ type: "react-to-prompt", roomId, promptId, playerId, reaction: "😂" }));
     const watcherNext = await nextMessage(watcherSocket);
     expect(watcherNext.type).toBe("prompt-reaction-updated");
 

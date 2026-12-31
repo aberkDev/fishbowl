@@ -189,24 +189,23 @@ async function handleMessage(roomId: string, socket: Socket, message: ClientToSe
       return;
     }
     case "react-to-prompt": {
-      // Same lightweight, uncapped, anonymous shape as give-props — just
-      // confirm the room's real, then persist and broadcast the updated
-      // tally. Not tied to a turn or whether that promptId is still
-      // "live" in any way; a stray reaction to an already-stale promptId
-      // is harmless. Durable (see recordPromptReaction), unlike the
-      // in-memory tally this replaced, since the end-of-game summary's
-      // funniest/most-disliked-prompt highlights read it back later.
+      // Toggled per player (see recordPromptReaction) — confirm the room's
+      // real, then persist and broadcast the updated tally. Not tied to a
+      // turn or whether that promptId is still "live" in any way; a stray
+      // reaction to an already-stale promptId is harmless. Durable, since
+      // the end-of-game summary's funniest/most-disliked-prompt highlights
+      // read the tally back later.
       const state = await getRoomState(roomId);
       if (!state) {
         send(socket, { type: "error", message: "no such room" });
         return;
       }
-      const counts = await recordPromptReaction(roomId, message.promptId, message.reaction);
-      if (!counts) {
+      const result = await recordPromptReaction(roomId, message.promptId, message.playerId, message.reaction);
+      if (!result) {
         send(socket, { type: "error", message: "no such prompt in this room" });
         return;
       }
-      await broadcastAll(roomId, { type: "prompt-reaction-updated", roomId, promptId: message.promptId, counts });
+      await broadcastAll(roomId, { type: "prompt-reaction-updated", roomId, promptId: message.promptId, counts: result.counts });
       return;
     }
     case "status-check": {

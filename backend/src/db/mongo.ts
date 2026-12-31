@@ -36,6 +36,8 @@ export const collections = {
   prompts: () => getDb().collection("prompts"),
   rounds: () => getDb().collection("rounds"),
   turns: () => getDb().collection("turns"),
+  /** One doc per (roomId, promptId, playerId, reaction) a player currently has active — existence alone is the fact; see recordPromptReaction. */
+  promptReactions: () => getDb().collection("promptReactions"),
   /** Append-only. Never update()/deleteOne() against this collection. */
   events: () => getDb().collection("events"),
 };

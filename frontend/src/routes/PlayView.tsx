@@ -46,9 +46,11 @@ function JoinCodeFooter({ joinCode }: { joinCode: string | null }): JSX.Element 
  */
 function RoundPromptsFeed({
   prompts,
+  myReactions,
   onReact,
 }: {
   prompts: RoundPromptEntry[];
+  myReactions: Set<string>;
   onReact: (promptId: string, reaction: PromptReaction) => void;
 }): JSX.Element | null {
   if (prompts.length === 0) return null;
@@ -61,20 +63,24 @@ function RoundPromptsFeed({
           <li key={entry.promptId} className={styles.roundPromptsItem} data-testid={`round-prompt-${entry.promptId}`}>
             <p className={styles.roundPromptsText}>{entry.text}</p>
             <div className={styles.reactionRow}>
-              {PROMPT_REACTIONS.map((reaction) => (
-                <button
-                  key={reaction}
-                  type="button"
-                  className={styles.reactionButton}
-                  onClick={() => onReact(entry.promptId, reaction)}
-                  data-testid={`react-${entry.promptId}-${reaction}`}
-                >
-                  <span>{reaction}</span>
-                  {entry.reactionCounts[reaction] > 0 && (
-                    <span className={styles.reactionCount}>{entry.reactionCounts[reaction]}</span>
-                  )}
-                </button>
-              ))}
+              {PROMPT_REACTIONS.map((reaction) => {
+                const active = myReactions.has(`${entry.promptId}:${reaction}`);
+                return (
+                  <button
+                    key={reaction}
+                    type="button"
+                    className={active ? `${styles.reactionButton} ${styles.reactionButtonActive}` : styles.reactionButton}
+                    aria-pressed={active}
+                    onClick={() => onReact(entry.promptId, reaction)}
+                    data-testid={`react-${entry.promptId}-${reaction}`}
+                  >
+                    <span>{reaction}</span>
+                    {entry.reactionCounts[reaction] > 0 && (
+                      <span className={styles.reactionCount}>{entry.reactionCounts[reaction]}</span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           </li>
         ))}
@@ -277,6 +283,14 @@ export function PlayView(): JSX.Element {
   // applaud animation itself only plays on the host's TV.
   const [propsJustSentTo, setPropsJustSentTo] = useState<string | null>(null);
   const propsSentTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // This player's own active reactions, keyed by `${promptId}:${reaction}`
+  // — local-only (not seeded from the server, so it resets on a refresh),
+  // since the server's broadcast tally is the same payload for everyone
+  // and can't carry "is this one mine" per recipient. Toggled optimistically
+  // the instant a reaction button is tapped; the server is still
+  // authoritative for the actual counts and for capping each player at
+  // one of each per prompt (see recordPromptReaction).
+  const [myReactions, setMyReactions] = useState<Set<string>>(new Set());
   // The prompts accepted so far this round, plus their live reaction
   // tallies — see useRoundPromptFeed. Shared with HostView so both
   // screens always agree on exactly the same list. Seeded from the
@@ -557,8 +571,15 @@ export function PlayView(): JSX.Element {
   }
 
   function onReactToPrompt(promptId: string, reaction: PromptReaction): void {
-    if (!socketRef.current || !roomId) return;
-    socketRef.current.send({ type: "react-to-prompt", roomId, promptId, reaction });
+    if (!socketRef.current || !roomId || !playerId) return;
+    const key = `${promptId}:${reaction}`;
+    setMyReactions((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+    socketRef.current.send({ type: "react-to-prompt", roomId, promptId, playerId, reaction });
   }
 
   if (restoring) {
@@ -731,7 +752,7 @@ export function PlayView(): JSX.Element {
           onGiveProps={onGiveProps}
         />
 
-        <RoundPromptsFeed prompts={roundPrompts} onReact={onReactToPrompt} />
+        <RoundPromptsFeed prompts={roundPrompts} myReactions={myReactions} onReact={onReactToPrompt} />
 
         <button className={styles.leaveButton} onClick={onLeave} data-testid="leave-button">
           Leave game

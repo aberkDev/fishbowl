@@ -43,13 +43,14 @@ export const PROMPTS_PER_PLAYER = 3;
 
 /**
  * The fixed set of five reactions a player can leave on any prompt
- * that's just been accepted this round — a lightweight, anonymous,
- * uncapped tally (no one-reaction-per-player enforcement, same as
- * `give-props`). Persisted on the prompt's own document (see
- * roomService.ts's recordPromptReaction) alongside its text and
- * `playerId`, which is exactly what the end-of-game summary's
- * funniest/most-disliked-prompt highlights join against — see
- * GameSummaryProjection below.
+ * that's just been accepted this round — toggleable, and capped at one
+ * of each per player per prompt (see roomService.ts's
+ * recordPromptReaction and its promptReactions collection): tapping a
+ * reaction you've already given removes it instead of adding another.
+ * The aggregate tally is persisted on the prompt's own document
+ * alongside its text and `playerId`, which is exactly what the
+ * end-of-game summary's funniest/most-disliked-prompt highlights join
+ * against — see GameSummaryProjection below.
  */
 export const PROMPT_REACTIONS = ["😂", "👍", "👎", "😍", "😴"] as const;
 export type PromptReaction = (typeof PROMPT_REACTIONS)[number];
@@ -230,9 +231,9 @@ export type ClientToServerMessage =
   // time — a lightweight crowd-reaction, not tied to a turn. Doesn't
   // touch scores itself yet (see props-given below); that's future work.
   | { type: "give-props"; roomId: RoomId; playerId: PlayerId }
-  // Any player can react to any prompt that's been accepted this round,
-  // any number of times — see PROMPT_REACTIONS above.
-  | { type: "react-to-prompt"; roomId: RoomId; promptId: PromptId; reaction: PromptReaction }
+  // Any player can react to any prompt that's been accepted this round —
+  // toggling the same reaction twice removes it; see PROMPT_REACTIONS above.
+  | { type: "react-to-prompt"; roomId: RoomId; promptId: PromptId; playerId: PlayerId; reaction: PromptReaction }
   // A lightweight round-trip ping sent by connectToRoomResilient on a
   // timer (see frontend/src/ws/socket.ts) — doesn't change anything
   // itself. Answered with the room's current latestEventNumber so the
@@ -285,7 +286,11 @@ export type ServerToClientMessage =
   | { type: "props-given"; roomId: RoomId; playerId: PlayerId }
   // Broadcast to everyone right after a `react-to-prompt` succeeds, with
   // that prompt's full updated tally (the server is authoritative — a
-  // client never adds reaction counts up itself).
+  // client never adds reaction counts up itself). Whether *this*
+  // particular tap just added or removed the tapping player's own
+  // reaction isn't in this broadcast (it's the same payload for everyone,
+  // and that's only meaningful to the one player who tapped) — the
+  // tapping client tracks its own on/off state locally instead.
   | { type: "prompt-reaction-updated"; roomId: RoomId; promptId: PromptId; counts: PromptReactionCounts }
   // Reply to "status-check", sent only to the socket that asked —
   // never broadcast.

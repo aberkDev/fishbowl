@@ -60,13 +60,17 @@ describe("end-of-game summary", () => {
     await setPlayerTeam(roomId, carolId, "team-1");
     await setPlayerTeam(roomId, bobId, "team-2");
 
-    // 4 prompts in round 1's pool: enough for Carol to clue-give 2 correct
-    // guesses (leaving her 3rd, dealt-but-unresolved prompt abandoned when
-    // her turn times out) while still leaving a 4th in the queue for Bob.
+    // 5 prompts in round 1's pool: enough for Carol to clue-give 3 correct
+    // guesses, then get dealt a 4th that's still in hand (unresolved) when
+    // her turn times out — requeued, not lost (see gameEngine.ts's
+    // handleTimeout), so it's still there for Bob's turn alongside the
+    // 5th prompt that was never dealt to anyone yet. That leaves Bob 2
+    // prompts to clue-give, not 1, so his final score below reflects both.
     const { promptId: chickenId } = (await submitPrompt(roomId, carolId, "A rubber chicken")) as { promptId: string };
     await submitPrompt(roomId, carolId, "A garden gnome");
     await submitPrompt(roomId, carolId, "A pirate hat");
     const { promptId: discoId } = (await submitPrompt(roomId, bobId, "A disco ball")) as { promptId: string };
+    await submitPrompt(roomId, bobId, "A kazoo");
     await startGame(roomId, carolId);
 
     const socket = connect(roomId);
@@ -97,24 +101,38 @@ describe("end-of-game summary", () => {
 
     socket.send(JSON.stringify({ type: "mark-correct", roomId, playerId: carolId, turnId: carolSecondPrompt.turnId }));
     await nextMessage(socket); // prompt-resolved
-    const carolThirdPrompt = await nextMessage(socket); // dealt, but she never gets to mark it — her turn times out first
+    const carolThirdPrompt = await nextMessage(socket);
     if (carolThirdPrompt.type !== "your-prompt") throw new Error("expected your-prompt");
-    await nextMessage(socket); // room-state (team-1: 2)
+    await nextMessage(socket); // room-state
 
-    // Carol's turn times out (she's clue-given twice already) and hands off
-    // to Bob, team-2's only player — the 4th, still-unplayed prompt is
-    // what's left in round 1's queue for his turn.
+    socket.send(JSON.stringify({ type: "mark-correct", roomId, playerId: carolId, turnId: carolThirdPrompt.turnId }));
+    await nextMessage(socket); // prompt-resolved
+    const carolFourthPrompt = await nextMessage(socket); // dealt, but she never gets to mark it — her turn times out first
+    if (carolFourthPrompt.type !== "your-prompt") throw new Error("expected your-prompt");
+    await nextMessage(socket); // room-state (team-1: 3)
+
+    // Carol's turn times out (she's clue-given 3 times already) and hands
+    // off to Bob, team-2's only player. Her 4th, dealt-but-unresolved
+    // prompt is requeued rather than lost, so Bob's turn has 2 prompts
+    // left to clue-give: the one that was never dealt to anyone, plus
+    // Carol's own requeued one.
     const turnEnded = await nextMessage(socket);
     expect(turnEnded).toMatchObject({ type: "turn-ended", reason: "timeout" });
     await nextMessage(socket); // room-state: now team-2's turn, waiting
 
     socket.send(JSON.stringify({ type: "start-turn", roomId, playerId: bobId }));
-    const bobTurnStarted = await nextMessage(socket);
-    if (bobTurnStarted.type !== "your-prompt") throw new Error("expected your-prompt");
+    const bobFirstPrompt = await nextMessage(socket);
+    if (bobFirstPrompt.type !== "your-prompt") throw new Error("expected your-prompt");
     await nextMessage(socket); // turn-started
     await nextMessage(socket); // room-state
 
-    socket.send(JSON.stringify({ type: "mark-correct", roomId, playerId: bobId, turnId: bobTurnStarted.turnId }));
+    socket.send(JSON.stringify({ type: "mark-correct", roomId, playerId: bobId, turnId: bobFirstPrompt.turnId }));
+    await nextMessage(socket); // prompt-resolved
+    const bobSecondPrompt = await nextMessage(socket); // Carol's requeued prompt, dealt right back around to Bob
+    if (bobSecondPrompt.type !== "your-prompt") throw new Error("expected your-prompt");
+    await nextMessage(socket); // room-state
+
+    socket.send(JSON.stringify({ type: "mark-correct", roomId, playerId: bobId, turnId: bobSecondPrompt.turnId }));
     await nextMessage(socket); // prompt-resolved — round 1's queue is now empty, which ends the round too
     socket.close();
 
@@ -126,28 +144,30 @@ describe("end-of-game summary", () => {
 
     // Reactions key off the promptId straight from submitPrompt — funniest/
     // most-disliked is about a submitted prompt's own reaction tally, not
-    // whether it ever actually got dealt or guessed.
-    for (let i = 0; i < 3; i++) await recordPromptReaction(roomId, chickenId, "😂");
-    for (let i = 0; i < 2; i++) await recordPromptReaction(roomId, discoId, "👎");
+    // whether it ever actually got dealt or guessed. Each reaction is now
+    // capped at one per player, so distinct reactor ids stand in for a
+    // crowd of different people each leaving their own tally.
+    for (let i = 0; i < 3; i++) await recordPromptReaction(roomId, chickenId, `audience-${i}`, "😂");
+    for (let i = 0; i < 2; i++) await recordPromptReaction(roomId, discoId, `audience-${i}`, "👎");
 
     const summary = await getGameSummary(roomId);
     expect(summary).not.toBeNull();
     if (!summary) return;
 
-    expect(summary.scores).toEqual({ "team-1": 2, "team-2": 1 });
+    expect(summary.scores).toEqual({ "team-1": 3, "team-2": 2 });
     expect(summary.winningTeamId).toBe("team-1");
 
-    // Carol: 2 accepted prompts = 200. Bob: 1 accepted + 10 props = 300.
+    // Carol: 3 accepted prompts = 300. Bob: 2 accepted + 10 props = 400.
     expect(summary.standings).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ playerId: carolId, points: 200, acceptedPrompts: 2, propsReceived: 0 }),
-        expect.objectContaining({ playerId: bobId, points: 300, acceptedPrompts: 1, propsReceived: 10 }),
+        expect.objectContaining({ playerId: carolId, points: 300, acceptedPrompts: 3, propsReceived: 0 }),
+        expect.objectContaining({ playerId: bobId, points: 400, acceptedPrompts: 2, propsReceived: 10 }),
       ]),
     );
 
     // Bob out-scores Carol overall, but he's on the losing team — the MVP
     // search is restricted to team-1, the winner, so it's Carol regardless.
-    expect(summary.mvp).toMatchObject({ playerId: carolId, points: 200 });
+    expect(summary.mvp).toMatchObject({ playerId: carolId, points: 300 });
 
     expect(summary.funniestPrompt).toMatchObject({
       promptId: chickenId,
@@ -180,9 +200,6 @@ describe("end-of-game summary", () => {
     const bobId = (await addPlayer(roomId, "Uncle Bob"))!;
     await setPlayerTeam(roomId, carolId, "team-1");
     await setPlayerTeam(roomId, bobId, "team-2");
-    // A 3rd prompt keeps round 1's queue non-empty for Bob's turn even
-    // after Carol's own 2nd, dealt-but-abandoned prompt is lost to her
-    // timeout — see the test above for why that 3rd slot matters.
     await submitPrompt(roomId, carolId, "A rubber chicken");
     await submitPrompt(roomId, carolId, "A garden gnome");
     await submitPrompt(roomId, bobId, "A disco ball");
@@ -202,11 +219,11 @@ describe("end-of-game summary", () => {
 
     socket.send(JSON.stringify({ type: "mark-correct", roomId, playerId: carolId, turnId: carolPrompt.turnId }));
     await nextMessage(socket); // prompt-resolved
-    const carolSecondPrompt = await nextMessage(socket); // dealt, but abandoned when her turn times out below
+    const carolSecondPrompt = await nextMessage(socket); // dealt, but never resolved — her turn times out below
     if (carolSecondPrompt.type !== "your-prompt") throw new Error("expected your-prompt");
     await nextMessage(socket); // room-state
 
-    await nextMessage(socket); // turn-ended (timeout) — hands to Bob
+    await nextMessage(socket); // turn-ended (timeout) — hands to Bob; carolSecondPrompt is requeued for him
     await nextMessage(socket); // room-state
 
     socket.send(JSON.stringify({ type: "start-turn", roomId, playerId: bobId }));
@@ -215,6 +232,8 @@ describe("end-of-game summary", () => {
     await nextMessage(socket); // turn-started
     await nextMessage(socket); // room-state
 
+    // Only one correct guess each — this test only cares about the 1-1
+    // score tie, not whether round 1 itself goes on to actually complete.
     socket.send(JSON.stringify({ type: "mark-correct", roomId, playerId: bobId, turnId: bobPrompt.turnId }));
     await nextMessage(socket); // prompt-resolved
     socket.close();
