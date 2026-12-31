@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { cancelRoom, createRoom, resolveJoinCode } from "../api/client";
+import { cancelRoom, createRoom, resolveJoinCode, skipWaitingTurn } from "../api/client";
 import { connectToRoomResilient, type ConnectionStatus, type ResilientConnection } from "../ws/socket";
 import { useFishbowlStore } from "../state/store";
 import { useCountdown } from "../hooks/useCountdown";
@@ -62,6 +62,7 @@ export function HostView(): JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [skippingTurn, setSkippingTurn] = useState(false);
   const [joinQrDataUrl, setJoinQrDataUrl] = useState<string | null>(null);
   const [showRecoverForm, setShowRecoverForm] = useState(false);
   const [recoverCode, setRecoverCode] = useState("");
@@ -246,6 +247,19 @@ export function HostView(): JSX.Element {
     leaveRoom();
   }
 
+  /** Only shown/usable before the designated clue-giver has tapped "Start" — see skip-waiting-turn's own 409 if that race ever loses anyway. The room-state broadcast the backend sends on success is how this screen (and every phone) actually finds out who's up now; nothing here applies that change locally. */
+  async function onSkipWaitingTurn(): Promise<void> {
+    if (!roomId) return;
+    setSkippingTurn(true);
+    try {
+      await skipWaitingTurn(roomId);
+    } catch (err) {
+      setError(`Could not skip that turn: ${String(err)}`);
+    } finally {
+      setSkippingTurn(false);
+    }
+  }
+
   const byTeam = (teamId: TeamId | null): PlayerProjection[] => players.filter((p) => p.teamId === teamId);
 
   /**
@@ -414,6 +428,20 @@ export function HostView(): JSX.Element {
                       <span className={styles.teamPanelBadgeNext}>Up next</span>
                       {nextUpPlayer.displayName} ({teamLabel(nextUpTeamId)})
                     </p>
+                  )}
+                  {/* Only while they haven't tapped Start — once a turn's
+                      actually running, skipping the current *prompt* is
+                      mark-skip's job (the clue-giver's own button), not
+                      this (which skips the *player*). */}
+                  {activeTurn.startedAt == null && (
+                    <button
+                      className={styles.skipWaitingTurnButton}
+                      onClick={onSkipWaitingTurn}
+                      disabled={skippingTurn}
+                      data-testid="skip-waiting-turn-button"
+                    >
+                      {skippingTurn ? "Skipping…" : "Skip this player's turn"}
+                    </button>
                   )}
                 </div>
               )}

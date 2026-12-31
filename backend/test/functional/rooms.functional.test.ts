@@ -2,6 +2,8 @@ import { describe, expect, it, beforeAll, afterAll, afterEach } from "vitest";
 import { MongoDBContainer, type StartedMongoDBContainer } from "@testcontainers/mongodb";
 import { buildApp } from "../../src/app.js";
 import { connectMongo, disconnectMongo } from "../../src/db/mongo.js";
+import { addPlayer, createRoom, getRoomState, setPlayerTeam, startGame, submitPrompt } from "../../src/rooms/roomService.js";
+import { startTurn } from "../../src/rooms/gameEngine.js";
 
 describe("POST /rooms", () => {
   let container: StartedMongoDBContainer;
@@ -131,6 +133,101 @@ describe("POST /rooms/:roomId/cancel", () => {
     const app = await buildApp();
     const response = await app.inject({ method: "POST", url: "/rooms/no-such-room/cancel" });
     expect(response.statusCode).toBe(404);
+    await app.close();
+  });
+});
+
+describe("POST /rooms/:roomId/skip-waiting-turn", () => {
+  let container: StartedMongoDBContainer;
+  const originalFlags = process.env.FEATURE_FLAGS_ENABLED;
+
+  beforeAll(async () => {
+    container = await new MongoDBContainer("mongo:7").start();
+    await connectMongo(`${container.getConnectionString()}?directConnection=true`);
+  }, 60_000);
+
+  afterAll(async () => {
+    await disconnectMongo();
+    await container.stop();
+  });
+
+  afterEach(() => {
+    process.env.FEATURE_FLAGS_ENABLED = originalFlags;
+  });
+
+  /** Team-1 players are added first, so team1Ids[0] is always also the first player overall — the one allowed to call startGame. */
+  async function setUpRoomInProgress(team1Names: string[], team2Names: string[]): Promise<{ roomId: string; team1Ids: string[]; team2Ids: string[] }> {
+    process.env.FEATURE_FLAGS_ENABLED = "auth-disabled";
+    const { roomId } = await createRoom("Host");
+
+    const team1Ids: string[] = [];
+    for (const name of team1Names) {
+      const id = (await addPlayer(roomId, name))!;
+      await setPlayerTeam(roomId, id, "team-1");
+      team1Ids.push(id);
+    }
+    const team2Ids: string[] = [];
+    for (const name of team2Names) {
+      const id = (await addPlayer(roomId, name))!;
+      await setPlayerTeam(roomId, id, "team-2");
+      team2Ids.push(id);
+    }
+    await submitPrompt(roomId, team1Ids[0], "A rubber chicken");
+    await startGame(roomId, team1Ids[0]);
+    return { roomId, team1Ids, team2Ids };
+  }
+
+  it("rejects skipping with no host bearer token", async () => {
+    const { roomId } = await setUpRoomInProgress(["Aunt Carol"], ["Uncle Bob"]);
+    delete process.env.FEATURE_FLAGS_ENABLED;
+    const app = await buildApp();
+    const response = await app.inject({ method: "POST", url: `/rooms/${roomId}/skip-waiting-turn` });
+    expect(response.statusCode).toBe(401);
+    await app.close();
+  });
+
+  it("404s a room with no turn waiting to start", async () => {
+    process.env.FEATURE_FLAGS_ENABLED = "auth-disabled";
+    const app = await buildApp();
+    const response = await app.inject({ method: "POST", url: "/rooms/no-such-room/skip-waiting-turn" });
+    expect(response.statusCode).toBe(404);
+    await app.close();
+  });
+
+  it("hands the waiting turn to the next player on the SAME team, not the other team", async () => {
+    const { roomId, team1Ids } = await setUpRoomInProgress(["Aunt Carol", "Grandpa Joe"], ["Uncle Bob"]);
+    const app = await buildApp();
+
+    const response = await app.inject({ method: "POST", url: `/rooms/${roomId}/skip-waiting-turn` });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ skipped: true, clueGiverPlayerId: team1Ids[1] });
+
+    const state = await getRoomState(roomId);
+    expect(state?.activeTurn).toMatchObject({
+      teamId: "team-1", // still team-1's turn — a host skip isn't a timeout, it doesn't hand off to the other team
+      clueGiverPlayerId: team1Ids[1],
+      startedAt: null,
+    });
+    await app.close();
+  });
+
+  it("reopens for the same player when their team has nobody else to hand off to", async () => {
+    const { roomId, team1Ids } = await setUpRoomInProgress(["Aunt Carol"], ["Uncle Bob"]);
+    const app = await buildApp();
+
+    const response = await app.inject({ method: "POST", url: `/rooms/${roomId}/skip-waiting-turn` });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ skipped: true, clueGiverPlayerId: team1Ids[0] });
+    await app.close();
+  });
+
+  it("409s once the designated clue-giver has already started — too late to skip the player, not the prompt", async () => {
+    const { roomId, team1Ids } = await setUpRoomInProgress(["Aunt Carol"], ["Uncle Bob"]);
+    await startTurn(roomId, team1Ids[0]);
+
+    const app = await buildApp();
+    const response = await app.inject({ method: "POST", url: `/rooms/${roomId}/skip-waiting-turn` });
+    expect(response.statusCode).toBe(409);
     await app.close();
   });
 });

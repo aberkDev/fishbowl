@@ -7,10 +7,12 @@ import {
   joinCodeParamsSchema,
   roomByCodeResponseSchema,
   roomIdParamsSchema,
+  skipWaitingTurnResponseSchema,
 } from "../schemas/rooms.js";
 import { requireHostAuth } from "../auth/googleAuth.js";
 import { cancelRoom, createRoom, findRoomByJoinCode } from "../rooms/roomService.js";
-import { broadcastRoomCancelled } from "../ws/gameSocket.js";
+import { skipWaitingTurn } from "../rooms/gameEngine.js";
+import { broadcastRoomCancelled, broadcastRoomState } from "../ws/gameSocket.js";
 
 /**
  * Room lifecycle REST endpoints. Creating/ending a room is host-only
@@ -97,6 +99,43 @@ export async function roomRoutes(app: FastifyInstance): Promise<void> {
 
       broadcastRoomCancelled(roomId);
       reply.send({ cancelled: true });
+    },
+  );
+
+  app.post(
+    "/rooms/:roomId/skip-waiting-turn",
+    {
+      schema: {
+        description:
+          "Host-only: skip a designated clue-giver who hasn't started their turn yet, handing off to the next player on the SAME team (not the other team — that's what a timeout does).",
+        tags: ["rooms"],
+        params: roomIdParamsSchema,
+        response: {
+          200: skipWaitingTurnResponseSchema,
+          401: errorResponseSchema,
+          404: errorResponseSchema,
+          409: errorResponseSchema,
+        },
+        security: [{ googleIdToken: [] }],
+      },
+    },
+    async (request, reply) => {
+      const host = await requireHostAuth(request, reply);
+      if (!host) return; // requireHostAuth already sent the 401
+
+      const { roomId } = request.params as { roomId: string };
+      const result = await skipWaitingTurn(roomId);
+      if (!result.ok) {
+        if (result.reason === "no-active-turn") {
+          reply.code(404).send({ error: "no turn waiting to start in that room" });
+        } else {
+          reply.code(409).send({ error: "that turn has already started — too late to skip the player, not the prompt" });
+        }
+        return;
+      }
+
+      await broadcastRoomState(roomId);
+      reply.send({ skipped: true, clueGiverPlayerId: result.clueGiverPlayerId });
     },
   );
 

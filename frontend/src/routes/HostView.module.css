@@ -205,6 +205,37 @@
   opacity: 0.85;
 }
 
+/* Only ever shown before the up-now player has tapped Start — a quiet
+   host-only escape hatch, not a prominent gameplay control, so it sits
+   right in the banner rather than demanding its own spot on screen. */
+.skipWaitingTurnButton {
+  margin-top: 0.2rem;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.35rem 0.9rem;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 999px;
+  color: #fff6e6;
+  background: rgba(0, 0, 0, 0.25);
+  backdrop-filter: blur(4px);
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.08s ease;
+}
+
+.skipWaitingTurnButton:hover:not(:disabled) {
+  background: rgba(163, 41, 26, 0.55);
+}
+
+.skipWaitingTurnButton:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.skipWaitingTurnButton:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .joinCode {
   font-size: 1.4rem;
   margin: 0.5rem 0 0;

@@ -66,6 +66,14 @@ export const cancelRoomResponseSchema = {
   },
 } as const;
 
+export const skipWaitingTurnResponseSchema = {
+  type: "object",
+  properties: {
+    skipped: { type: "boolean" },
+    clueGiverPlayerId: { type: "string" },
+  },
+} as const;
+
 export const errorResponseSchema = {
   type: "object",
   properties: {

@@ -180,6 +180,50 @@ export async function startTurn(roomId: string, playerId: string): Promise<Start
   };
 }
 
+export type SkipWaitingTurnResult =
+  | { ok: false; reason: "no-active-turn" | "already-started" }
+  | { ok: true; round: RoundOrdinal; teamId: TeamId; clueGiverPlayerId: string; turnId: string };
+
+/**
+ * Host-only escape hatch for a designated clue-giver who isn't actually
+ * available right now (stepped away, handed the phone off, etc.) and
+ * never taps "Start": hands off straight to the next player on the
+ * SAME team. Deliberately different from a timeout (handleTimeout
+ * below), which always hands off to the OTHER team — this is "this
+ * person can't go", not "this team's turn is over". Only valid before
+ * the turn's actually started; once it has, this isn't the right tool
+ * (see resolvePrompt's "skipped" outcome, which skips the current
+ * *prompt*, not the player).
+ */
+export async function skipWaitingTurn(roomId: string): Promise<SkipWaitingTurnResult> {
+  const room = await collections.rooms().findOne({ roomId });
+  if (!room?.activeTurnId) return { ok: false, reason: "no-active-turn" };
+
+  const turn = await collections.turns().findOne({ turnId: room.activeTurnId as string });
+  if (!turn) return { ok: false, reason: "no-active-turn" };
+  if (turn.startedAt) return { ok: false, reason: "already-started" };
+
+  await collections
+    .turns()
+    .updateOne({ turnId: turn.turnId as string }, { $set: { endedAt: new Date(), endReason: "skipped-by-host" } });
+  await appendEvent(roomId, "turn-ended", { turnId: turn.turnId, reason: "skipped-by-host" });
+
+  const round = turn.round as RoundOrdinal;
+  const teamId = turn.teamId as TeamId;
+  const field = teamId === "team-1" ? "team1NextIndex" : "team2NextIndex";
+  const teamPlayers = await collections.players().find({ roomId, teamId }).toArray();
+  const currentIndex = (room[field] as number | undefined) ?? 0;
+  // No one else on the team to hand off to — reopens for the same
+  // (only) player rather than leaving the turn stuck with nobody on it.
+  const nextIndex = teamPlayers.length > 0 ? (currentIndex + 1) % teamPlayers.length : 0;
+  await collections.rooms().updateOne({ roomId }, { $set: { [field]: nextIndex } });
+
+  const clueGiverPlayerId = (await pickPlayerForTeam(roomId, teamId, nextIndex)) ?? "";
+  const turnId = await openTurn(roomId, round, teamId, clueGiverPlayerId, TURN_SECONDS);
+
+  return { ok: true, round, teamId, clueGiverPlayerId, turnId };
+}
+
 export type ResolveOutcome = "correct" | "skipped";
 
 export type ResolveResult =

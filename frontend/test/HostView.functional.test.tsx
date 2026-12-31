@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { HostView } from "../src/routes/HostView";
 import { useFishbowlStore } from "../src/state/store";
 import { useMuteStore } from "../src/host/muteStore";
-import { cancelRoom, createRoom, resolveJoinCode } from "../src/api/client";
+import { cancelRoom, createRoom, resolveJoinCode, skipWaitingTurn } from "../src/api/client";
 import { connectToRoomResilient } from "../src/ws/socket";
 import type { ServerToClientMessage } from "../../shared/contracts/wsMessages";
 
@@ -40,6 +40,7 @@ vi.mock("../src/api/client", () => ({
   createRoom: vi.fn(async () => ({ roomId: "room-1", joinCode: "ABCD" })),
   cancelRoom: vi.fn(async () => undefined),
   resolveJoinCode: vi.fn(async () => null),
+  skipWaitingTurn: vi.fn(async () => undefined),
 }));
 
 // connectToRoomResilient opens a real WebSocket under the hood — not
@@ -348,6 +349,8 @@ describe("HostView", () => {
     // Nothing's actually ticking yet — the big top-center timer only
     // shows up once the clue-giver has started their turn.
     expect(screen.queryByTestId("countdown")).not.toBeInTheDocument();
+    // The one window where skipping the waiting player is even an option.
+    expect(screen.getByTestId("skip-waiting-turn-button")).toBeInTheDocument();
   });
 
   it("doesn't show the round corner before the game starts or after it ends", async () => {
@@ -435,6 +438,83 @@ describe("HostView", () => {
     expect(screen.getByTestId("up-now-banner")).toHaveTextContent("Aunt Carol");
     expect(screen.getByTestId("game-status")).toHaveTextContent("3 left this round");
     expect(screen.getByTestId("correct-prompts-empty")).toBeInTheDocument();
+    // Once a turn's actually running, skipping the current *prompt* is
+    // mark-skip's job (the clue-giver's own button) — not this one's.
+    expect(screen.queryByTestId("skip-waiting-turn-button")).not.toBeInTheDocument();
+  });
+
+  it("skips the waiting player's turn on click, telling the backend which room — not applying any change locally", async () => {
+    render(
+      <MemoryRouter>
+        <HostView />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByTestId("start-button"));
+    await waitFor(() => expect(screen.getByTestId("join-code")).toHaveTextContent("ABCD"));
+
+    useFishbowlStore.getState().applyRoomState({
+      roomId: "room-1",
+      joinCode: "ABCD",
+      status: "in-progress",
+      players: [{ playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 }],
+      currentRound: 1,
+      scores: { "team-1": 0, "team-2": 0 },
+      activeTurn: {
+        turnId: "turn-1",
+        round: 1,
+        teamId: "team-1",
+        clueGiverPlayerId: "player-1",
+        startedAt: null,
+        endsAt: null,
+        secondsAllotted: 45,
+        skipsRemaining: 1,
+        promptsRemainingInRound: 5,
+      },
+      teamNextIndex: { "team-1": 0, "team-2": 0 },
+    });
+
+    await waitFor(() => expect(screen.getByTestId("skip-waiting-turn-button")).toBeInTheDocument());
+    await userEvent.click(screen.getByTestId("skip-waiting-turn-button"));
+
+    await waitFor(() => expect(skipWaitingTurn).toHaveBeenCalledWith("room-1"));
+  });
+
+  it("shows an error, and leaves the button usable again, when skipping the waiting turn fails", async () => {
+    vi.mocked(skipWaitingTurn).mockRejectedValueOnce(new Error("already started"));
+    render(
+      <MemoryRouter>
+        <HostView />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByTestId("start-button"));
+    await waitFor(() => expect(screen.getByTestId("join-code")).toHaveTextContent("ABCD"));
+
+    useFishbowlStore.getState().applyRoomState({
+      roomId: "room-1",
+      joinCode: "ABCD",
+      status: "in-progress",
+      players: [{ playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 }],
+      currentRound: 1,
+      scores: { "team-1": 0, "team-2": 0 },
+      activeTurn: {
+        turnId: "turn-1",
+        round: 1,
+        teamId: "team-1",
+        clueGiverPlayerId: "player-1",
+        startedAt: null,
+        endsAt: null,
+        secondsAllotted: 45,
+        skipsRemaining: 1,
+        promptsRemainingInRound: 5,
+      },
+      teamNextIndex: { "team-1": 0, "team-2": 0 },
+    });
+
+    await waitFor(() => expect(screen.getByTestId("skip-waiting-turn-button")).toBeInTheDocument());
+    await userEvent.click(screen.getByTestId("skip-waiting-turn-button"));
+
+    await waitFor(() => expect(screen.getByText(/could not skip that turn/i)).toBeInTheDocument());
+    expect(screen.getByTestId("skip-waiting-turn-button")).not.toBeDisabled();
   });
 
   it("builds up a live list of prompts accepted this round (across turns), with live reaction tallies, resetting on the next round", async () => {

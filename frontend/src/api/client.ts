@@ -51,6 +51,24 @@ export async function cancelRoom(roomId: string, hostIdToken?: string): Promise<
   if (!response.ok) throw new Error(`POST /rooms/:roomId/cancel failed: ${response.status}`);
 }
 
+/**
+ * Host-only. Skips a designated clue-giver who hasn't tapped "Start" yet,
+ * handing off to the next player on the SAME team — not the other team,
+ * which is what happens on a real timeout instead. The room-state
+ * broadcast the backend sends after a successful skip is how every
+ * other screen (including this one) finds out; this call's own return
+ * value isn't otherwise used.
+ */
+export async function skipWaitingTurn(roomId: string, hostIdToken?: string): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/rooms/${encodeURIComponent(roomId)}/skip-waiting-turn`, {
+    method: "POST",
+    headers: {
+      ...(hostIdToken ? { Authorization: `Bearer ${hostIdToken}` } : {}),
+    },
+  });
+  if (!response.ok) throw new Error(`POST /rooms/:roomId/skip-waiting-turn failed: ${response.status}`);
+}
+
 export type SubmitPromptResult =
   | { ok: true; promptId: string }
   | { ok: false; reason: "no-such-player" | "limit-reached" | "unknown" };
