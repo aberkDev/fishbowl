@@ -76,26 +76,28 @@ describe("gameShowMusic", () => {
     expect(FakeAudio.instances[2].src).toContain("spin-that-wheel.mp3");
   });
 
-  it("ducks the volume while a fish is speaking, and restores it once they're done", () => {
+  it("stays at the same quiet level whether or not a fish is speaking — no more duck/restore", () => {
     startGameShowMusic();
-    expect(FakeAudio.instances[0].volume).toBeGreaterThan(0.3);
+    const steadyVolume = FakeAudio.instances[0].volume;
+    expect(steadyVolume).toBeGreaterThan(0);
 
     useFishVoiceStore.getState().setSpeaking(0);
-    expect(FakeAudio.instances[0].volume).toBeLessThan(0.2);
+    expect(FakeAudio.instances[0].volume).toBe(steadyVolume);
 
     useFishVoiceStore.getState().setSpeaking(null);
-    expect(FakeAudio.instances[0].volume).toBeGreaterThan(0.3);
+    expect(FakeAudio.instances[0].volume).toBe(steadyVolume);
   });
 
   it("silences the music when muted, and restores it on unmute", () => {
     startGameShowMusic();
-    expect(FakeAudio.instances[0].volume).toBeGreaterThan(0.3);
+    const steadyVolume = FakeAudio.instances[0].volume;
+    expect(steadyVolume).toBeGreaterThan(0);
 
     useMuteStore.getState().toggleMuted();
     expect(FakeAudio.instances[0].volume).toBe(0);
 
     useMuteStore.getState().toggleMuted();
-    expect(FakeAudio.instances[0].volume).toBeGreaterThan(0.3);
+    expect(FakeAudio.instances[0].volume).toBe(steadyVolume);
   });
 
   it("stopping ends the alternation — a late 'ended' event on the stopped track starts nothing new", () => {
