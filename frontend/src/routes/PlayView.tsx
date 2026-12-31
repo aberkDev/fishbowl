@@ -449,6 +449,7 @@ export function PlayView(): JSX.Element {
 
   function onPickTeam(teamId: TeamId): void {
     if (!socketRef.current || !roomId || !playerId) return;
+    setError(null);
     socketRef.current.send({ type: "join-team", roomId, playerId, teamId });
   }
 
@@ -501,21 +502,25 @@ export function PlayView(): JSX.Element {
       if (!window.confirm(warning)) return;
     }
 
+    setError(null);
     socketRef.current.send({ type: "start-game", roomId, playerId });
   }
 
   function onStartTurn(): void {
     if (!socketRef.current || !roomId || !playerId) return;
+    setError(null);
     socketRef.current.send({ type: "start-turn", roomId, playerId });
   }
 
   function onMarkCorrect(): void {
     if (!socketRef.current || !roomId || !playerId || !activeTurn) return;
+    setError(null);
     socketRef.current.send({ type: "mark-correct", roomId, playerId, turnId: activeTurn.turnId });
   }
 
   function onSkip(): void {
     if (!socketRef.current || !roomId || !playerId || !activeTurn) return;
+    setError(null);
     socketRef.current.send({ type: "mark-skip", roomId, playerId, turnId: activeTurn.turnId });
   }
 
@@ -627,6 +632,11 @@ export function PlayView(): JSX.Element {
             Reconnecting…
           </div>
         )}
+        {error && (
+          <p className={styles.error} data-testid="action-error">
+            {error}
+          </p>
+        )}
         <div className={styles.scoreHeader}>
           {currentRound && (
             <p className={styles.roundLabel} data-testid="round-label">
@@ -718,6 +728,11 @@ export function PlayView(): JSX.Element {
         <div className={styles.connectionBanner} data-testid="connection-status-banner">
           Reconnecting…
         </div>
+      )}
+      {error && (
+        <p className={styles.error} data-testid="action-error">
+          {error}
+        </p>
       )}
       <p className={styles.lobbyStatus} data-testid="lobby-status">
         You're in! {me ? `Playing as ${me.displayName}.` : null}

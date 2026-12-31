@@ -936,4 +936,78 @@ describe("PlayView", () => {
       expect(send).toHaveBeenCalledWith("resilient-connection", { type: "start-turn", roomId: "room-1", playerId: "player-1" });
     });
   });
+
+  /**
+   * Regression coverage for the same party-night report, once it turned
+   * out a refresh didn't fix it either: a refresh gets a brand new,
+   * definitely-not-stale connection, so if the button still didn't work
+   * afterward, the backend was genuinely rejecting the action (e.g.
+   * "not-your-turn" — see backend/src/ws/gameSocket.ts's error replies)
+   * rather than the message never arriving at all. The backend was
+   * already sending that rejection back as a "error" message, and
+   * PlayView was already capturing it into state — but nothing in the
+   * lobby or in-progress views ever rendered it, only the join form did.
+   * So a legitimate rejection looked identical to a dead button either
+   * way: nothing visibly happens. This proves it's now actually shown.
+   */
+  describe("server-side action rejections (regression: 'not-your-turn' etc. must be visible, not silent)", () => {
+    it("shows a rejected start-turn's error message instead of doing nothing, and clears it on the next attempt", async () => {
+      render(
+        <MemoryRouter>
+          <PlayView />
+        </MemoryRouter>,
+      );
+      await joinThenSetRoster([
+        { playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 },
+        { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-2", promptCount: 3 },
+      ]);
+      lastOnMessage?.({
+        type: "room-state",
+        roomId: "room-1",
+        state: {
+          roomId: "room-1",
+          joinCode: "ABCD",
+          status: "in-progress",
+          players: [
+            { playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 },
+            { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-2", promptCount: 3 },
+          ],
+          currentRound: "taboo",
+          scores: { "team-1": 0, "team-2": 0 },
+          activeTurn: { turnId: "turn-1", teamId: "team-1", clueGiverPlayerId: "player-1", secondsAllotted: 60, startedAt: null, skipsRemaining: 3 },
+        },
+      });
+
+      await waitFor(() => expect(screen.getByTestId("start-turn-button")).toBeInTheDocument());
+      expect(screen.queryByTestId("action-error")).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByTestId("start-turn-button"));
+      // The server's actual reply to a rejected start-turn — same shape
+      // startTurnErrorMessage() in gameSocket.ts sends for "not-your-turn".
+      act(() => lastOnMessage?.({ type: "error", message: "It's not your turn to start." }));
+
+      expect(screen.getByTestId("action-error")).toHaveTextContent("It's not your turn to start.");
+
+      // Pressing again (e.g. once it legitimately is their turn) clears
+      // the stale message rather than leaving it stuck on screen forever.
+      await userEvent.click(screen.getByTestId("start-turn-button"));
+      expect(screen.queryByTestId("action-error")).not.toBeInTheDocument();
+    });
+
+    it("shows a rejected start-game's error message in the lobby too", async () => {
+      render(
+        <MemoryRouter>
+          <PlayView />
+        </MemoryRouter>,
+      );
+      await joinThenSetRoster([{ playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 }]);
+
+      expect(screen.queryByTestId("action-error")).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByTestId("start-game-button"));
+      act(() => lastOnMessage?.({ type: "error", message: "Not enough players yet." }));
+
+      expect(screen.getByTestId("action-error")).toHaveTextContent("Not enough players yet.");
+    });
+  });
 });
