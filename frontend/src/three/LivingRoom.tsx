@@ -204,7 +204,13 @@ export function LivingRoom(): JSX.Element {
       <group position={[-16, FLOOR_Y, -4]} scale={FURNITURE_SCALE}>
         <Sofa />
       </group>
-      <group position={[22, FLOOR_Y, -6]} rotation={[0, -Math.PI / 5, 0]} scale={FURNITURE_SCALE}>
+      {/* Pulled in toward the sofa (was clear across the room at x=22),
+          with a generous gap kept from the sofa's own footprint, angled
+          the other way from the first attempt so it opens back toward
+          the sofa/rug instead of away from them. Brought up toward the
+          camera (larger z is foreground here — see CameraIntro.tsx) to
+          sit roughly level with the sofa instead of behind it. */}
+      <group position={[8, FLOOR_Y, -5]} rotation={[0, -Math.PI / 3, 0]} scale={FURNITURE_SCALE}>
         <ArmChair />
       </group>
       <group position={[27, FLOOR_Y, -11]} scale={FURNITURE_SCALE}>

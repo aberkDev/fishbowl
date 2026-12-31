@@ -3,7 +3,9 @@ import { Canvas } from "@react-three/fiber";
 import { Environment } from "@react-three/drei";
 import { CameraIntro } from "./CameraIntro";
 import { Fishbowl } from "./Fishbowl";
+import { GameShowLights } from "./GameShowLights";
 import { LivingRoom } from "./LivingRoom";
+import { SceneLighting } from "./SceneLighting";
 import { CENTERPIECE_Z } from "./sceneLayout";
 import { SwimmingFish } from "./SwimmingFish";
 import styles from "./FishbowlScene.module.css";
@@ -24,7 +26,12 @@ import styles from "./FishbowlScene.module.css";
  * there — this is a fixed TV backdrop, not something a viewer drags
  * around, so there's no OrbitControls/auto-rotate after the intro.
  */
-export function FishbowlScene(): JSX.Element {
+export interface FishbowlSceneProps {
+  /** Lobby/waiting-room look (dim house lights, roaming GameShowLights) vs. the normal fully-lit room once the game actually starts — see SceneLighting. */
+  lobby: boolean;
+}
+
+export function FishbowlScene({ lobby }: FishbowlSceneProps): JSX.Element {
   const [introDone, setIntroDone] = useState(false);
 
   return (
@@ -43,10 +50,7 @@ export function FishbowlScene(): JSX.Element {
       >
         <color attach="background" args={["#cdbd99"]} />
         <fog attach="fog" args={["#cdbd99", 30, 95]} />
-        <ambientLight intensity={0.9} />
-        <directionalLight position={[3, 6, 3]} intensity={2.2} color="#fff4e0" />
-        <directionalLight position={[-4, 3, -2]} intensity={0.6} color="#dce8ff" />
-        <hemisphereLight args={["#fff6e6", "#8a764f", 0.7]} />
+        <SceneLighting lobby={lobby} />
         {/* A small synthetic "room" baked locally into an environment map
             (not drei's CDN-backed HDRI presets) so the glass bowl's
             clearcoat/reflectivity has something believable to reflect —
@@ -71,6 +75,7 @@ export function FishbowlScene(): JSX.Element {
               which otherwise z-fights/flickers. */}
           <group position={[0, 0.04, CENTERPIECE_Z]}>
             <Fishbowl />
+            {lobby && <GameShowLights />}
             {/* Three instances of the same rigged model, spread evenly
                 around the shared circular swim path (2π/3 apart) so they
                 never swim on top of each other, with slightly different

@@ -67,7 +67,11 @@ export function Fishbowl(): JSX.Element {
           clearcoat={1}
           clearcoatRoughness={0.05}
           ior={1.5}
-          reflectivity={0.5}
+          reflectivity={0.65}
+          // Punches up how visible the baked <Environment> room is in the
+          // glass's own reflections, on top of reflectivity's Fresnel
+          // effect — without this the local env map barely showed at all.
+          envMapIntensity={1.6}
           transparent
           opacity={0.2}
           depthWrite={false}
@@ -87,7 +91,8 @@ export function Fishbowl(): JSX.Element {
           clearcoat={1}
           clearcoatRoughness={0.05}
           ior={1.5}
-          reflectivity={0.5}
+          reflectivity={0.65}
+          envMapIntensity={1.6}
           transparent
           opacity={0.45}
         />

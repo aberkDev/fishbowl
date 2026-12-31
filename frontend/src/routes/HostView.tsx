@@ -316,7 +316,7 @@ export function HostView(): JSX.Element {
   return (
     <>
       <Suspense fallback={null}>
-        <FishbowlScene />
+        <FishbowlScene lobby={status === "lobby"} />
       </Suspense>
 
       {/* Always present, regardless of what's on screen — the one place

@@ -54,7 +54,11 @@ export function SwimmingFish({
   // which a plain Object3D.clone() does not do correctly for a rigged,
   // animated model.
   const scene = useMemo(() => cloneSkeleton(sourceScene) as THREE.Group, [sourceScene]);
-  const { actions } = useAnimations(animations, group);
+  // Rooted at `scene` (the model itself), not `group` (our own wrapper,
+  // which lookAt() below rotates to face the swim/talk direction) — keeps
+  // the GLTF animation's own transforms fully separate from ours, so
+  // nothing about the clip can ever fight over `group`'s rotation.
+  const { actions } = useAnimations(animations, scene);
 
   // The source model's scale is whatever Blender units it was authored
   // in — normalize by its own bounding box rather than hardcoding a
@@ -230,7 +234,18 @@ export function SwimmingFish({
       const nextT = t + 0.01;
       const nextX = Math.cos(nextT) * radius;
       const nextZ = Math.sin(nextT) * radius * 0.8;
-      node.lookAt(nextX, y, nextZ);
+      // lookAt() needs a *world*-space point, but nextX/y/nextZ are in
+      // this fish's parent-local space (it sits inside FishbowlScene's
+      // CENTERPIECE_Z-offset group) — passing them straight in made the
+      // tiny per-frame orbit step get swamped by that offset, so the
+      // computed direction was nearly constant regardless of which way
+      // the fish actually was moving. Converting through the parent
+      // fixes that; camera.position just above needs no such conversion
+      // since the camera has no transformed parent of its own.
+      const nextWorld = node.parent
+        ? node.parent.localToWorld(new THREE.Vector3(nextX, y, nextZ))
+        : new THREE.Vector3(nextX, y, nextZ);
+      node.lookAt(nextWorld);
     }
 
     const mouth = mouthRef.current;
@@ -252,13 +267,13 @@ export function SwimmingFish({
 
   return (
     <group ref={group} scale={scale}>
-      {/* lookAt (in the orbit useFrame above) points this outer group's
-          local -Z at the next path point. The model itself was authored
-          facing local +Z, not -Z, so without this fixed 180° flip the
-          fish swims tail-first. */}
-      <group rotation={[0, Math.PI, 0]}>
-        <primitive object={scene} />
-      </group>
+      {/* node.lookAt() above runs on a plain Group, not a camera/light —
+          Object3D.lookAt's convention for those points local +Z (not -Z)
+          at the target. The model is authored facing +Z too, so no extra
+          flip is needed here; one used to be, and it quietly made every
+          fish swim and talk tail-first until a fish stopped to address
+          the camera head-on and it became obvious. */}
+      <primitive object={scene} />
     </group>
   );
 }
