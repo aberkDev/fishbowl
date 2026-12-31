@@ -1,5 +1,5 @@
-import { test, expect, type WebSocketRoute } from "@playwright/test";
-import { createRoom, pickTeam } from "./helpers.js";
+import type { WebSocketRoute } from "@playwright/test";
+import { createRoom, expect, pickTeam, test } from "./helpers.js";
 
 /**
  * Regression coverage for the real bug this whole connection-resilience
@@ -19,12 +19,12 @@ import { createRoom, pickTeam } from "./helpers.js";
  * real dropped connection (or a server restart) would deliver.
  */
 test("a player's connection recovers after dropping, and their actions still reach the server afterward", async ({
-  browser,
+  newActorPage,
 }) => {
-  const host = await (await browser.newContext()).newPage();
+  const host = await newActorPage();
   const joinCode = await createRoom(host);
 
-  const carol = await (await browser.newContext()).newPage();
+  const carol = await newActorPage();
   let latestServerSocket: WebSocketRoute | undefined;
   await carol.routeWebSocket(/\/ws\/rooms\//, (ws) => {
     latestServerSocket = ws.connectToServer();
@@ -46,7 +46,7 @@ test("a player's connection recovers after dropping, and their actions still rea
   await expect(carol.getByTestId("connection-status-banner")).toBeVisible({ timeout: 10_000 });
 
   // The resilient connection reconnects on its own (see RECONNECT_DELAY_MS
-  // in socket.ts) — wait for the banner to clear rather than a fixed delay.
+  // in socket.ts) — wait for the banner to clear again rather than a fixed delay.
   await expect(carol.getByTestId("connection-status-banner")).toBeHidden({ timeout: 10_000 });
 
   // The real proof it's not just cosmetic: an action taken after

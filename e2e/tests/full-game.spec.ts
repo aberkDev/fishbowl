@@ -1,11 +1,11 @@
-import { test, expect } from "@playwright/test";
-import { createRoom, joinAsPlayer, pickTeam, startAndWinTurn, startGame, submitPrompt } from "./helpers.js";
+import { createRoom, expect, joinAsPlayer, pickTeam, startAndWinTurn, startGame, submitPrompt, test } from "./helpers.js";
 
-test("plays a full game from room creation through all 3 rounds to a final winner", async ({ browser }) => {
-  const host = await (await browser.newContext()).newPage();
+test("plays a full game from room creation through all 3 rounds to a final winner", async ({ newActorPage }) => {
+  const host = await newActorPage();
   const joinCode = await createRoom(host);
 
-  const carol = await joinAsPlayer(browser, joinCode, "Aunt Carol");
+  const carol = await newActorPage();
+  await joinAsPlayer(carol, joinCode, "Aunt Carol");
   await pickTeam(carol, "team-1");
   // Every round reshuffles and reuses the same submitted-prompt pool
   // (see gameEngine.ts's beginRound), so a single prompt is enough for
@@ -14,7 +14,8 @@ test("plays a full game from room creation through all 3 rounds to a final winne
   // was up when the prompts ran out) carries through all 3 rounds here.
   await submitPrompt(carol, "A rubber chicken");
 
-  const bob = await joinAsPlayer(browser, joinCode, "Uncle Bob");
+  const bob = await newActorPage();
+  await joinAsPlayer(bob, joinCode, "Uncle Bob");
   await pickTeam(bob, "team-2");
 
   await startGame(carol);

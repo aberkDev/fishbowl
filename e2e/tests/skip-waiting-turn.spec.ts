@@ -1,22 +1,24 @@
-import { test, expect } from "@playwright/test";
-import { createRoom, joinAsPlayer, pickTeam, startAndWinTurn, startGame, submitPrompt } from "./helpers.js";
+import { createRoom, expect, joinAsPlayer, pickTeam, startAndWinTurn, startGame, submitPrompt, test } from "./helpers.js";
 
 test("host can skip a clue-giver who hasn't started, handing off to the next player on the SAME team", async ({
-  browser,
+  newActorPage,
 }) => {
-  const host = await (await browser.newContext()).newPage();
+  const host = await newActorPage();
   const joinCode = await createRoom(host);
 
   // Two players on team-1 so the hand-off actually moves to someone else,
   // not just reopening the same (only) player's turn.
-  const carol = await joinAsPlayer(browser, joinCode, "Aunt Carol");
+  const carol = await newActorPage();
+  await joinAsPlayer(carol, joinCode, "Aunt Carol");
   await pickTeam(carol, "team-1");
   await submitPrompt(carol, "A rubber chicken");
 
-  const joe = await joinAsPlayer(browser, joinCode, "Grandpa Joe");
+  const joe = await newActorPage();
+  await joinAsPlayer(joe, joinCode, "Grandpa Joe");
   await pickTeam(joe, "team-1");
 
-  const bob = await joinAsPlayer(browser, joinCode, "Uncle Bob");
+  const bob = await newActorPage();
+  await joinAsPlayer(bob, joinCode, "Uncle Bob");
   await pickTeam(bob, "team-2");
 
   await startGame(carol);
@@ -36,7 +38,9 @@ test("host can skip a clue-giver who hasn't started, handing off to the next pla
   await expect(joe.getByTestId("start-turn-button")).toBeVisible();
   await expect(carol.getByTestId("start-turn-button")).not.toBeVisible();
   await startAndWinTurn(joe);
-  await expect(host.getByTestId("scoreboard")).toContainText("Team 1: 1");
+  // "scoreboard" is only rendered once the whole game's over — mid-game,
+  // the per-team side panel is where the running score actually lives.
+  await expect(host.getByTestId("team-score-team-1")).toContainText("1");
 
   await host.getByTestId("cancel-game-button").click();
 });

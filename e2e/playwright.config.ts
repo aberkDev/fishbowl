@@ -11,8 +11,13 @@ import { defineConfig, devices } from "@playwright/test";
  */
 export default defineConfig({
   testDir: "./tests",
-  timeout: 60_000,
-  expect: { timeout: 10_000 },
+  // Generous on purpose: these hit a real deployed Cloud Run instance
+  // (not a mock or a local dev server), and a journey with several
+  // simulated players each doing their own real WebSocket round trip
+  // before the next step can compound well past what a snappy local
+  // run would need.
+  timeout: 90_000,
+  expect: { timeout: 20_000 },
   fullyParallel: true,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",

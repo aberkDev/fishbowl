@@ -1,11 +1,11 @@
-import { test, expect } from "@playwright/test";
-import { createRoom, joinAsPlayer, pickTeam } from "./helpers.js";
+import { createRoom, expect, joinAsPlayer, pickTeam, test } from "./helpers.js";
 
-test("host cancelling the game kicks a connected player back to the join screen", async ({ browser }) => {
-  const host = await (await browser.newContext()).newPage();
+test("host cancelling the game kicks a connected player back to the join screen", async ({ newActorPage }) => {
+  const host = await newActorPage();
   const joinCode = await createRoom(host);
 
-  const carol = await joinAsPlayer(browser, joinCode, "Aunt Carol");
+  const carol = await newActorPage();
+  await joinAsPlayer(carol, joinCode, "Aunt Carol");
   await pickTeam(carol, "team-1");
 
   await host.getByTestId("cancel-game-button").click();
