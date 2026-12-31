@@ -16,7 +16,10 @@ export default defineConfig({
       // server.ts (process bootstrap) and otel.ts (SDK wiring) are
       // integration glue, not logic — excluded from the gate rather than
       // written around with meaningless tests. Everything else counts.
-      exclude: ["**/server.ts", "**/observability/otel.ts"],
+      // Ambient type declarations (e.g. db/migrate-mongo.d.ts) have no
+      // runtime statements to cover at all — v8 reports them as 0%
+      // rather than N/A, which is just noise, not a real gap.
+      exclude: ["**/server.ts", "**/observability/otel.ts", "**/*.d.ts"],
       // Deliberately modest at walking-skeleton stage — ratchet this up
       // as real game logic lands. The point is to gate regressions now,
       // not to pretend untested code is tested. `functions` sits lower

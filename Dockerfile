@@ -26,6 +26,10 @@ ENV NODE_ENV=production
 COPY --from=backend-build /repo/backend/dist ./dist
 COPY --from=backend-build /repo/backend/node_modules ./node_modules
 COPY --from=backend-build /repo/backend/package.json ./package.json
+# Migrations are plain .js, never compiled — src/db/migrate.ts resolves
+# this path relative to the process's cwd (WORKDIR, here), so it has to
+# land at ./migrations, a sibling of ./dist, not inside it.
+COPY --from=backend-build /repo/backend/migrations ./migrations
 # The backend serves this directly as static files (see
 # backend/src/app.ts) — ./public is a fixed, documented path, not a
 # default that happens to come from Fastify.
