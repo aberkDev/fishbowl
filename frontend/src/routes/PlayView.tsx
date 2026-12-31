@@ -358,6 +358,10 @@ export function PlayView(): JSX.Element {
       bootstrapSocket.close();
       if (ok) {
         setPlayerId(session.playerId);
+        // Same handoff gap as the fresh-join path below: this resilient
+        // connection hasn't necessarily opened yet even though the UI's
+        // about to render as if it's ready.
+        setConnectionStatus("disconnected");
         // Hands off to a self-healing connection for the rest of this
         // session — restoring is itself proof the player's connection
         // already dropped once (a refresh), so this is exactly the
@@ -426,6 +430,14 @@ export function PlayView(): JSX.Element {
             displayName: trimmedName,
           });
           bootstrapSocket.close();
+          // The lobby renders the instant playerId is set, before this
+          // brand-new resilient connection's own handshake has necessarily
+          // finished — ResilientConnection.send is a silent no-op until its
+          // socket is actually OPEN, so without this, a tap that lands in
+          // that gap (a fast player, or just a slow network) would vanish
+          // with no error and no retry. Disabling the WS-driven lobby
+          // actions below on connectionStatus closes that window.
+          setConnectionStatus("disconnected");
           socketRef.current = connectToRoomResilient(
             resolved.roomId,
             (msg) => handleCommonMessage(msg),
@@ -448,7 +460,7 @@ export function PlayView(): JSX.Element {
   }
 
   function onPickTeam(teamId: TeamId): void {
-    if (!socketRef.current || !roomId || !playerId) return;
+    if (!socketRef.current || !roomId || !playerId || connectionStatus !== "connected") return;
     setError(null);
     socketRef.current.send({ type: "join-team", roomId, playerId, teamId });
   }
@@ -493,7 +505,7 @@ export function PlayView(): JSX.Element {
 
   /** Only the first player to join sees the "Start game" control at all — the backend rejects it from anyone else too, this just saves everyone else a pointless click. */
   function onStartGame(): void {
-    if (!socketRef.current || !roomId || !playerId) return;
+    if (!socketRef.current || !roomId || !playerId || connectionStatus !== "connected") return;
 
     const notReady = players.filter((p) => p.promptCount < PROMPTS_PER_PLAYER);
     if (notReady.length > 0) {
@@ -742,6 +754,7 @@ export function PlayView(): JSX.Element {
         <button
           className={me?.teamId === "team-1" ? styles.teamButtonActive : styles.teamButton}
           onClick={() => onPickTeam("team-1")}
+          disabled={connectionStatus !== "connected"}
           data-testid="join-team-1"
         >
           Team 1
@@ -749,6 +762,7 @@ export function PlayView(): JSX.Element {
         <button
           className={me?.teamId === "team-2" ? styles.teamButtonActive : styles.teamButton}
           onClick={() => onPickTeam("team-2")}
+          disabled={connectionStatus !== "connected"}
           data-testid="join-team-2"
         >
           Team 2
@@ -781,7 +795,12 @@ export function PlayView(): JSX.Element {
       )}
 
       {isFirstPlayer && (
-        <button className={styles.startGameButton} onClick={onStartGame} data-testid="start-game-button">
+        <button
+          className={styles.startGameButton}
+          onClick={onStartGame}
+          disabled={connectionStatus !== "connected"}
+          data-testid="start-game-button"
+        >
           Start game
         </button>
       )}

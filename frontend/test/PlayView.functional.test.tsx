@@ -862,6 +862,60 @@ describe("PlayView", () => {
       expect(connectToRoomResilient).toHaveBeenCalledWith("room-1", expect.any(Function), expect.any(Function));
     });
 
+    /**
+     * Regression coverage for a real CI flake this suite caught: the lobby
+     * renders team-pick buttons the instant playerId is set, which happens
+     * in the very same tick as handing off from the bootstrap socket to a
+     * brand-new resilient one — but that new connection's own handshake
+     * hasn't necessarily finished yet. ResilientConnection.send is a
+     * silent no-op (by design, see ws/socket.ts) until its socket is
+     * actually OPEN, so a tap landing in that gap used to just vanish:
+     * no error, no retry, nothing. Every other test above gets away with
+     * this because the mocked connectToRoomResilient reports "connected"
+     * eagerly; this one models the real gap by holding that back.
+     */
+    it("disables the team-pick buttons until the resilient connection is actually open, instead of silently dropping a tap that lands in the handoff gap", async () => {
+      let capturedOnStatusChange: ((status: "connected" | "disconnected") => void) | null = null;
+      vi.mocked(connectToRoomResilient).mockImplementationOnce((_roomId, onMessage, onStatusChange) => {
+        lastOnMessage = onMessage as (message: unknown) => void;
+        capturedOnStatusChange = onStatusChange ?? null;
+        // Deliberately not calling onStatusChange("connected") here, unlike
+        // the default mock above — this is the gap under test.
+        return { send: (message: unknown) => sendMock("resilient-connection", message), close: vi.fn() };
+      });
+
+      render(
+        <MemoryRouter>
+          <PlayView />
+        </MemoryRouter>,
+      );
+      await userEvent.type(screen.getByTestId("join-code-input"), "ABCD");
+      await userEvent.type(screen.getByTestId("display-name-input"), "Aunt Carol");
+      await userEvent.click(screen.getByTestId("join-button"));
+
+      lastOnMessage?.({ type: "joined", roomId: "room-1", playerId: "player-1" });
+
+      await waitFor(() => expect(screen.getByTestId("join-team-1")).toBeInTheDocument());
+      expect(screen.getByTestId("join-team-1")).toBeDisabled();
+      expect(screen.getByTestId("join-team-2")).toBeDisabled();
+
+      // Playwright (and userEvent) refuse to click a disabled button, so
+      // this proves there's no other path to sending while still disabled.
+      expect(send).not.toHaveBeenCalledWith("resilient-connection", expect.anything());
+
+      // The resilient connection's own handshake finishes...
+      act(() => capturedOnStatusChange?.("connected"));
+      expect(screen.getByTestId("join-team-1")).toBeEnabled();
+
+      await userEvent.click(screen.getByTestId("join-team-1"));
+      expect(send).toHaveBeenCalledWith("resilient-connection", {
+        type: "join-team",
+        roomId: "room-1",
+        playerId: "player-1",
+        teamId: "team-1",
+      });
+    });
+
     it("shows a reconnecting banner while the connection is down mid-game, and clears it once back", async () => {
       render(
         <MemoryRouter>
