@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
+import { CENTERPIECE_Z } from "./sceneLayout";
 
 // The room's normal, fully-lit intensities — unchanged from what
 // FishbowlScene used to hardcode directly.
@@ -51,7 +52,28 @@ export function SceneLighting({ lobby }: { lobby: boolean }): JSX.Element {
   return (
     <>
       <ambientLight ref={ambientRef} intensity={AMBIENT_BASE} />
-      <directionalLight ref={keyLightRef} position={[3, 6, 3]} intensity={KEY_LIGHT_BASE} color="#fff4e0" />
+      {/* The room's one shadow-casting light — a second shadow-casting
+          light (fillLight) would double up overlapping shadows for little
+          benefit. shadow-camera bounds/target are sized around the table
+          and furniture cluster rather than the whole (much larger) floor,
+          trading shadow coverage at the room's far edges for resolution
+          where the camera actually spends its time. */}
+      <directionalLight
+        ref={keyLightRef}
+        position={[3, 6, 3]}
+        intensity={KEY_LIGHT_BASE}
+        color="#fff4e0"
+        castShadow
+        shadow-mapSize-width={2048}
+        shadow-mapSize-height={2048}
+        shadow-camera-left={-20}
+        shadow-camera-right={20}
+        shadow-camera-top={15}
+        shadow-camera-bottom={-15}
+        shadow-camera-near={1}
+        shadow-camera-far={40}
+        target-position={[0, 0, CENTERPIECE_Z]}
+      />
       <directionalLight ref={fillLightRef} position={[-4, 3, -2]} intensity={FILL_LIGHT_BASE} color="#dce8ff" />
       <hemisphereLight ref={hemiLightRef} args={["#fff6e6", "#8a764f", HEMI_BASE]} />
     </>

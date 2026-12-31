@@ -2,6 +2,7 @@ import { Suspense, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import { Environment } from "@react-three/drei";
 import { CameraIntro } from "./CameraIntro";
+import { CameraSwivel } from "./CameraSwivel";
 import { Fishbowl } from "./Fishbowl";
 import { GameShowLights } from "./GameShowLights";
 import { LivingRoom } from "./LivingRoom";
@@ -22,9 +23,11 @@ import styles from "./FishbowlScene.module.css";
  *
  * Opens on a pulled-back view of the whole room (establishing scale —
  * table, sofa, armchair, lamp, plant), then eases into the close-up
- * bowl-framing shot after a few seconds (see CameraIntro) and holds
- * there — this is a fixed TV backdrop, not something a viewer drags
- * around, so there's no OrbitControls/auto-rotate after the intro.
+ * bowl-framing shot after a few seconds (see CameraIntro). While still
+ * in the lobby it idles there with a slight side-to-side swivel, always
+ * re-aimed at the bowl (see CameraSwivel); once the game starts it holds
+ * that close framing exactly fixed — not something a viewer drags
+ * around, so there's no OrbitControls.
  */
 export interface FishbowlSceneProps {
   /** Lobby/waiting-room look (dim house lights, roaming GameShowLights) vs. the normal fully-lit room once the game actually starts — see SceneLighting. */
@@ -47,6 +50,7 @@ export function FishbowlScene({ lobby }: FishbowlSceneProps): JSX.Element {
         camera={{ position: [30, 19, 64], fov: 58, near: 0.1, far: 180 }}
         gl={{ logarithmicDepthBuffer: true }}
         dpr={[1, 2]}
+        shadows
       >
         <color attach="background" args={["#cdbd99"]} />
         <fog attach="fog" args={["#cdbd99", 30, 95]} />
@@ -85,6 +89,7 @@ export function FishbowlScene({ lobby }: FishbowlSceneProps): JSX.Element {
             <SwimmingFish fishIndex={2} color="#ff8c1a" orbitPhase={(Math.PI * 4) / 3} radiusScale={1.1} sizeScale={0.85} />
           </group>
           {!introDone && <CameraIntro onDone={() => setIntroDone(true)} />}
+          {introDone && lobby && <CameraSwivel />}
         </Suspense>
       </Canvas>
     </div>

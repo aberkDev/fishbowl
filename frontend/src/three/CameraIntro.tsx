@@ -8,8 +8,10 @@ const WIDE_TARGET = new THREE.Vector3(0, -3, 0);
 // The close framing is calibrated relative to the bowl, which now sits
 // CENTERPIECE_Z forward of the room's own origin — shifted here to match
 // so the final shot still centers on the bowl instead of empty air.
-const CLOSE_POSITION = new THREE.Vector3(0.5, 1.4, 6.8 + CENTERPIECE_Z);
-const CLOSE_TARGET = new THREE.Vector3(0, -0.6, CENTERPIECE_Z);
+// Exported so CameraSwivel can idle the lobby camera around this same
+// resting shot once the intro hands off to it.
+export const CLOSE_POSITION = new THREE.Vector3(0.5, 1.4, 6.8 + CENTERPIECE_Z);
+export const CLOSE_TARGET = new THREE.Vector3(0, -0.6, CENTERPIECE_Z);
 
 const HOLD_MS = 2500;
 const PAN_MS = 2800;

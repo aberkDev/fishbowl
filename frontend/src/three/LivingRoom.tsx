@@ -48,12 +48,12 @@ function SideTable(): JSX.Element {
   ];
   return (
     <group>
-      <mesh position={[0, TABLE_TOP_Y - topThickness / 2, 0]}>
+      <mesh position={[0, TABLE_TOP_Y - topThickness / 2, 0]} castShadow receiveShadow>
         <cylinderGeometry args={[topRadius, topRadius, topThickness, 32]} />
         <meshStandardMaterial color={WOOD} roughness={0.5} />
       </mesh>
       {legOffsets.map(([x, z]) => (
-        <mesh key={`${x}-${z}`} position={[x, legY, z]}>
+        <mesh key={`${x}-${z}`} position={[x, legY, z]} castShadow receiveShadow>
           <cylinderGeometry args={[0.1, 0.1, legHeight, 12]} />
           <meshStandardMaterial color={WOOD_DARK} roughness={0.6} />
         </mesh>
@@ -80,20 +80,29 @@ function Sofa(): JSX.Element {
   const fabricDark = "#466070";
   return (
     <group>
-      <mesh position={[0, 0.35, 0]}>
+      <mesh position={[0, 0.35, 0]} castShadow receiveShadow>
         <boxGeometry args={[2.6, 0.7, 1]} />
         <meshStandardMaterial color={fabric} roughness={0.9} />
       </mesh>
-      <mesh position={[0, 0.9, -0.4]}>
+      <mesh position={[0, 0.9, -0.4]} castShadow receiveShadow>
         <boxGeometry args={[2.6, 0.8, 0.3]} />
         <meshStandardMaterial color={fabricDark} roughness={0.9} {...trimMaterialProps} />
       </mesh>
-      <mesh position={[-1.4, 0.6, 0]}>
-        <boxGeometry args={[0.3, 0.6, 1]} />
+      {/* Depth (z) deliberately a hair deeper than the seat's own 1-unit
+          depth, not an exact match — with both at the same depth, the
+          arm's front/back faces land exactly coplanar with the seat's
+          over the x range where they overlap, which polygonOffset alone
+          didn't reliably resolve (it biases depth by the triangle's
+          screen-space slope, which varies with view angle, so two
+          perfectly coincident planes can still flicker at some angles).
+          Sticking out a hair in z sidesteps the coincidence instead of
+          relying on that bias to always win. */}
+      <mesh position={[-1.4, 0.6, 0]} castShadow receiveShadow>
+        <boxGeometry args={[0.3, 0.6, 1.08]} />
         <meshStandardMaterial color={fabricDark} roughness={0.9} {...trimMaterialProps} />
       </mesh>
-      <mesh position={[1.4, 0.6, 0]}>
-        <boxGeometry args={[0.3, 0.6, 1]} />
+      <mesh position={[1.4, 0.6, 0]} castShadow receiveShadow>
+        <boxGeometry args={[0.3, 0.6, 1.08]} />
         <meshStandardMaterial color={fabricDark} roughness={0.9} {...trimMaterialProps} />
       </mesh>
     </group>
@@ -106,20 +115,22 @@ function ArmChair(): JSX.Element {
   const fabricDark = "#8f4f30";
   return (
     <group>
-      <mesh position={[0, 0.3, 0]}>
+      <mesh position={[0, 0.3, 0]} castShadow receiveShadow>
         <boxGeometry args={[1, 0.6, 0.9]} />
         <meshStandardMaterial color={fabric} roughness={0.9} />
       </mesh>
-      <mesh position={[0, 0.95, -0.35]}>
+      <mesh position={[0, 0.95, -0.35]} castShadow receiveShadow>
         <boxGeometry args={[1, 0.7, 0.25]} />
         <meshStandardMaterial color={fabricDark} roughness={0.9} {...trimMaterialProps} />
       </mesh>
-      <mesh position={[-0.5, 0.65, 0]}>
-        <boxGeometry args={[0.2, 0.5, 0.9]} />
+      {/* Same coincident-depth fix as Sofa's arms — see that comment —
+          0.9 would otherwise exactly match the seat's own depth. */}
+      <mesh position={[-0.5, 0.65, 0]} castShadow receiveShadow>
+        <boxGeometry args={[0.2, 0.5, 0.98]} />
         <meshStandardMaterial color={fabricDark} roughness={0.9} {...trimMaterialProps} />
       </mesh>
-      <mesh position={[0.5, 0.65, 0]}>
-        <boxGeometry args={[0.2, 0.5, 0.9]} />
+      <mesh position={[0.5, 0.65, 0]} castShadow receiveShadow>
+        <boxGeometry args={[0.2, 0.5, 0.98]} />
         <meshStandardMaterial color={fabricDark} roughness={0.9} {...trimMaterialProps} />
       </mesh>
     </group>
@@ -129,15 +140,18 @@ function ArmChair(): JSX.Element {
 function FloorLamp(): JSX.Element {
   return (
     <group>
-      <mesh position={[0, 0.02, 0]}>
+      <mesh position={[0, 0.02, 0]} castShadow receiveShadow>
         <cylinderGeometry args={[0.22, 0.22, 0.04, 24]} />
         <meshStandardMaterial color="#2b2b2b" roughness={0.5} metalness={0.3} />
       </mesh>
-      <mesh position={[0, 0.9, 0]}>
+      <mesh position={[0, 0.9, 0]} castShadow receiveShadow>
         <cylinderGeometry args={[0.03, 0.03, 1.8, 12]} />
         <meshStandardMaterial color="#2b2b2b" roughness={0.5} metalness={0.3} />
       </mesh>
-      <mesh position={[0, 2.05, 0]}>
+      {/* Lampshade left off castShadow — it's also the point light's own
+          fixture, and a shadow-casting shade mostly just blocks its own
+          light's lower hemisphere oddly rather than reading as a shadow. */}
+      <mesh position={[0, 2.05, 0]} receiveShadow>
         <cylinderGeometry args={[0.3, 0.42, 0.5, 24, 1, true]} />
         <meshStandardMaterial color="#f0dfb8" roughness={0.8} side={2} />
       </mesh>
@@ -152,15 +166,15 @@ function FloorLamp(): JSX.Element {
 function PottedPlant(): JSX.Element {
   return (
     <group>
-      <mesh position={[0, 0.25, 0]}>
+      <mesh position={[0, 0.25, 0]} castShadow receiveShadow>
         <cylinderGeometry args={[0.28, 0.22, 0.5, 16]} />
         <meshStandardMaterial color="#b05b3b" roughness={0.9} />
       </mesh>
-      <mesh position={[0, 0.75, 0]}>
+      <mesh position={[0, 0.75, 0]} castShadow receiveShadow>
         <sphereGeometry args={[0.4, 16, 16]} />
         <meshStandardMaterial color="#3f7a4a" roughness={0.8} />
       </mesh>
-      <mesh position={[0.15, 1.1, 0.1]}>
+      <mesh position={[0.15, 1.1, 0.1]} castShadow receiveShadow>
         <sphereGeometry args={[0.28, 16, 16]} />
         <meshStandardMaterial color="#4a8c56" roughness={0.8} />
       </mesh>
@@ -174,13 +188,13 @@ export function LivingRoom(): JSX.Element {
       {/* Floor — sized to comfortably fit the furniture below with real
           gaps between pieces (a first pass here crammed a 2m-ish sofa,
           its 7x-scaled arms included, right up against the rug). */}
-      <mesh position={[0, FLOOR_Y, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+      <mesh position={[0, FLOOR_Y, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <planeGeometry args={[76, 36]} />
         <meshStandardMaterial color="#c9a876" roughness={0.9} />
       </mesh>
 
       {/* Back wall */}
-      <mesh position={[0, FLOOR_Y + 11, -17]}>
+      <mesh position={[0, FLOOR_Y + 11, -17]} receiveShadow>
         <planeGeometry args={[76, 22]} />
         <meshStandardMaterial color="#d7c9a3" roughness={1} />
       </mesh>
@@ -188,7 +202,7 @@ export function LivingRoom(): JSX.Element {
       {/* Rug under the side table — lifted enough off the floor plane to
           avoid the same depth-buffer flickering a near-zero gap caused at
           this scene's larger scale. */}
-      <mesh position={[0, FLOOR_Y + 0.04, CENTERPIECE_Z]} rotation={[-Math.PI / 2, 0, 0]}>
+      <mesh position={[0, FLOOR_Y + 0.04, CENTERPIECE_Z]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <circleGeometry args={[5.5, 48]} />
         <meshStandardMaterial color="#9c3f3f" roughness={1} />
       </mesh>

@@ -118,6 +118,8 @@ export function SwimmingFish({
     scene.traverse((child) => {
       if (!(child instanceof THREE.Mesh)) return;
 
+      child.castShadow = true;
+
       // SkeletonUtils.clone (like Object3D.clone) copies the hierarchy
       // and geometry but not materials — every clone still points at the
       // *same* Material objects from the cached glTF, so tinting one

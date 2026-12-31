@@ -98,8 +98,14 @@ export function Fishbowl(): JSX.Element {
         />
       </mesh>
 
-      {/* Sand/gravel base */}
-      <mesh position={[0, -1.45, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+      {/* Sand/gravel base — the one opaque surface in here, so it's also
+          the one that actually receives a shadow usefully (the swimming
+          fish above it). The glass shell/water above are transparent and
+          deliberately left off castShadow/receiveShadow: the shadow map
+          treats a mesh as fully opaque regardless of material opacity, so
+          casting from them would paint a solid dark blob where the bowl's
+          outline is instead of a believable glass shadow. */}
+      <mesh position={[0, -1.45, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <circleGeometry args={[1.1, 32]} />
         <meshStandardMaterial color="#d8c48a" roughness={1} />
       </mesh>
