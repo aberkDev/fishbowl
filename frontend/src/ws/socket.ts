@@ -21,6 +21,8 @@ export function send(socket: WebSocket, message: ClientToServerMessage): void {
 export type ConnectionStatus = "connected" | "disconnected";
 
 export interface ResilientConnection {
+  /** Sends on whatever socket is currently open. A no-op while a reconnect is in flight — callers already guard their own actions on nothing else needing to happen in that case (same as a dropped connectToRoom socket would). */
+  send: (message: ClientToServerMessage) => void;
   /** Stops reconnect attempts and the background health check, and closes whatever socket is currently open. */
   close: () => void;
 }
@@ -115,6 +117,9 @@ export function connectToRoomResilient(
   }, HEALTH_CHECK_INTERVAL_MS);
 
   return {
+    send: (message) => {
+      if (socket?.readyState === WebSocket.OPEN) send(socket, message);
+    },
     close: () => {
       closedByCaller = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);

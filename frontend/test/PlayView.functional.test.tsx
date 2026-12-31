@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { PlayView } from "../src/routes/PlayView";
 import { useFishbowlStore } from "../src/state/store";
 import { submitPrompt } from "../src/api/client";
 import { loadPlayerSession, savePlayerSession } from "../src/state/playerSession";
-import { send } from "../src/ws/socket";
+import { connectToRoom, connectToRoomResilient, send } from "../src/ws/socket";
 
 vi.mock("../src/api/client", () => ({
   resolveJoinCode: vi.fn(async (code: string) =>
@@ -16,6 +16,16 @@ vi.mock("../src/api/client", () => ({
 }));
 
 let lastOnMessage: ((message: unknown) => void) | null = null;
+let lastOnStatusChange: ((status: "connected" | "disconnected") => void) | null = null;
+// Every post-join action goes through whatever connectToRoomResilient
+// handed back (see PlayView's bootstrap-then-resilient handoff) rather
+// than the bare `send` export directly — routing the resilient
+// connection's own `.send` through this same mock keeps every existing
+// `expect(send).toHaveBeenCalledWith(...)` assertion below meaningful
+// without having to know which connection a given action went over.
+// vi.hoisted (not a plain const) because the mock factory below is
+// itself hoisted above normal module-scope initialization.
+const { sendMock } = vi.hoisted(() => ({ sendMock: vi.fn() }));
 
 vi.mock("../src/ws/socket", () => ({
   connectToRoom: vi.fn((_roomId: string, onMessage: (message: unknown) => void) => {
@@ -29,7 +39,22 @@ vi.mock("../src/ws/socket", () => ({
       close: vi.fn(),
     };
   }),
-  send: vi.fn(),
+  connectToRoomResilient: vi.fn(
+    (
+      _roomId: string,
+      onMessage: (message: unknown) => void,
+      onStatusChange?: (status: "connected" | "disconnected") => void,
+    ) => {
+      lastOnMessage = onMessage;
+      lastOnStatusChange = onStatusChange ?? null;
+      onStatusChange?.("connected");
+      return {
+        send: (message: unknown) => sendMock("resilient-connection", message),
+        close: vi.fn(),
+      };
+    },
+  ),
+  send: sendMock,
 }));
 
 describe("PlayView", () => {
@@ -45,6 +70,8 @@ describe("PlayView", () => {
       activeTurn: null,
     });
     sessionStorage.clear();
+    lastOnMessage = null;
+    lastOnStatusChange = null;
     vi.clearAllMocks(); // clears call history only — vi.fn()'s own mocked implementations above are untouched
   });
 
@@ -780,5 +807,133 @@ describe("PlayView", () => {
       </MemoryRouter>,
     );
     expect(screen.getByRole("link", { name: /switch to host view/i })).toHaveAttribute("href", "/host");
+  });
+
+  /**
+   * Regression coverage for a real party-night bug: a mobile player's
+   * connection went stale mid-game, and because PlayView used a plain
+   * connectToRoom (no reconnect, no staleness detection — see ws/socket.ts)
+   * for the player's whole session, their "Start" button press was
+   * silently swallowed by a dead socket. Everyone else's screens, HostView
+   * included, were already on connectToRoomResilient for exactly this
+   * reason; PlayView just hadn't been.
+   */
+  describe("connection resilience (regression: a stale socket must not silently eat player actions)", () => {
+    it("hands the session off to the self-healing connection once joined, not a plain socket with no reconnect", async () => {
+      render(
+        <MemoryRouter>
+          <PlayView />
+        </MemoryRouter>,
+      );
+      await userEvent.type(screen.getByTestId("join-code-input"), "ABCD");
+      await userEvent.type(screen.getByTestId("display-name-input"), "Aunt Carol");
+      await userEvent.click(screen.getByTestId("join-button"));
+
+      expect(connectToRoom).toHaveBeenCalledTimes(1); // the one-time join handshake only
+      lastOnMessage?.({ type: "joined", roomId: "room-1", playerId: "player-1" });
+
+      expect(connectToRoomResilient).toHaveBeenCalledTimes(1);
+      expect(connectToRoomResilient).toHaveBeenCalledWith("room-1", expect.any(Function), expect.any(Function));
+    });
+
+    it("hands a restored session off to the self-healing connection too", async () => {
+      savePlayerSession({ roomId: "room-1", joinCode: "ABCD", playerId: "player-1", displayName: "Aunt Carol" });
+
+      render(
+        <MemoryRouter>
+          <PlayView />
+        </MemoryRouter>,
+      );
+      lastOnMessage?.({
+        type: "room-state",
+        roomId: "room-1",
+        state: {
+          roomId: "room-1",
+          joinCode: "ABCD",
+          status: "lobby",
+          players: [{ playerId: "player-1", displayName: "Aunt Carol", teamId: null, promptCount: 0 }],
+          currentRound: null,
+          scores: { "team-1": 0, "team-2": 0 },
+          activeTurn: null,
+        },
+      });
+
+      await waitFor(() => expect(connectToRoomResilient).toHaveBeenCalledTimes(1));
+      expect(connectToRoomResilient).toHaveBeenCalledWith("room-1", expect.any(Function), expect.any(Function));
+    });
+
+    it("shows a reconnecting banner while the connection is down mid-game, and clears it once back", async () => {
+      render(
+        <MemoryRouter>
+          <PlayView />
+        </MemoryRouter>,
+      );
+      await joinThenSetRoster([
+        { playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 },
+        { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-2", promptCount: 3 },
+      ]);
+      lastOnMessage?.({
+        type: "room-state",
+        roomId: "room-1",
+        state: {
+          roomId: "room-1",
+          joinCode: "ABCD",
+          status: "in-progress",
+          players: [
+            { playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 },
+            { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-2", promptCount: 3 },
+          ],
+          currentRound: "taboo",
+          scores: { "team-1": 0, "team-2": 0 },
+          activeTurn: null,
+        },
+      });
+      await waitFor(() => expect(screen.getByTestId("waiting-for-turn")).toBeInTheDocument());
+
+      expect(screen.queryByTestId("connection-status-banner")).not.toBeInTheDocument();
+
+      act(() => lastOnStatusChange?.("disconnected"));
+      expect(screen.getByTestId("connection-status-banner")).toBeInTheDocument();
+
+      act(() => lastOnStatusChange?.("connected"));
+      expect(screen.queryByTestId("connection-status-banner")).not.toBeInTheDocument();
+    });
+
+    it("still gets the designated clue-giver's start-turn through after the connection reports disconnected and recovers", async () => {
+      render(
+        <MemoryRouter>
+          <PlayView />
+        </MemoryRouter>,
+      );
+      await joinThenSetRoster([
+        { playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 },
+        { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-2", promptCount: 3 },
+      ]);
+      lastOnMessage?.({
+        type: "room-state",
+        roomId: "room-1",
+        state: {
+          roomId: "room-1",
+          joinCode: "ABCD",
+          status: "in-progress",
+          players: [
+            { playerId: "player-1", displayName: "Aunt Carol", teamId: "team-1", promptCount: 3 },
+            { playerId: "player-2", displayName: "Uncle Bob", teamId: "team-2", promptCount: 3 },
+          ],
+          currentRound: "taboo",
+          scores: { "team-1": 0, "team-2": 0 },
+          activeTurn: { turnId: "turn-1", teamId: "team-1", clueGiverPlayerId: "player-1", secondsAllotted: 60, startedAt: null, skipsRemaining: 3 },
+        },
+      });
+
+      // The connection drops and comes back — same as a screen lock or a
+      // wifi blip mid-game — entirely behind the scenes, same as it would
+      // for real via connectToRoomResilient's own health check.
+      act(() => lastOnStatusChange?.("disconnected"));
+      act(() => lastOnStatusChange?.("connected"));
+
+      await userEvent.click(screen.getByTestId("start-turn-button"));
+      expect(send).toHaveBeenCalledWith("resilient-connection", { type: "start-turn", roomId: "room-1", playerId: "player-1" });
+    });
   });
 });

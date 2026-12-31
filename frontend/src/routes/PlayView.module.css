@@ -691,3 +691,30 @@
   color: rgba(255, 246, 230, 0.7);
   font-size: 0.85rem;
 }
+
+@keyframes connectionBannerPulse {
+  0%,
+  100% {
+    opacity: 0.85;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Only ever visible while this phone's own socket is actually down and
+   being recovered (see connectToRoomResilient) — easy to miss a tap
+   landing on a dead connection otherwise, since nothing else on screen
+   changes until a fresh connection re-syncs it. */
+.connectionBanner {
+  margin: 0.5rem 0 0;
+  padding: 0.4rem 1.1rem;
+  border-radius: 999px;
+  background: rgba(163, 41, 26, 0.85);
+  backdrop-filter: blur(4px);
+  color: #ffe0da;
+  font-size: 0.85rem;
+  font-weight: 700;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+  animation: connectionBannerPulse 1.2s ease-in-out infinite;
+}

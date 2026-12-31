@@ -119,4 +119,63 @@ describe("connectToRoomResilient", () => {
 
     connection.close();
   }, 20_000);
+
+  it("sends on the live socket, and routes through the new one after a reconnect rather than a stale closed one", async () => {
+    // Regression test for a real party-night bug: a player's phone
+    // connection went stale mid-game (screen lock/wifi blip), and that
+    // player's "Start" button press was silently swallowed because
+    // nothing on the player side ever noticed the drop or reconnected.
+    // This proves the fix at its root: a message sent on a
+    // ResilientConnection always goes out over whichever socket is
+    // actually live right now, including right after an automatic
+    // reconnect — never a closed one the caller doesn't know about.
+    const roomId = "room-resend";
+    mockServer = new Server(`ws://localhost:3000/ws/rooms/${roomId}`);
+
+    let connectionCount = 0;
+    const receivedByServer: unknown[] = [];
+    let firstServerSocket: unknown;
+    mockServer.on("connection", (serverSocket) => {
+      connectionCount++;
+      if (connectionCount === 1) firstServerSocket = serverSocket;
+      serverSocket.send(JSON.stringify({ type: "room-state", roomId, state: { attempt: connectionCount } }));
+      serverSocket.on("message", (data: unknown) => {
+        receivedByServer.push(JSON.parse(data as string));
+      });
+    });
+
+    const onStatusChange = vi.fn();
+    const connection = connectToRoomResilient(roomId, vi.fn(), onStatusChange);
+
+    await vi.waitFor(() => expect(onStatusChange).toHaveBeenCalledWith("connected"));
+
+    connection.send({ type: "start-turn", roomId, playerId: "player-3" });
+    await vi.waitFor(() => expect(receivedByServer).toContainEqual({ type: "start-turn", roomId, playerId: "player-3" }));
+
+    // The connection goes stale and comes back, exactly like the health
+    // check recovering a zombie socket mid-game.
+    (firstServerSocket as { close: () => void }).close();
+    await vi.waitFor(() => expect(onStatusChange).toHaveBeenCalledWith("disconnected"));
+    await vi.waitFor(() => expect(connectionCount).toBe(2), { timeout: 5000 });
+    await vi.waitFor(() => expect(onStatusChange).toHaveBeenLastCalledWith("connected"));
+
+    // The same send() call, now with no new socket reference the caller
+    // has to manage, still reaches the server — over the new connection.
+    connection.send({ type: "mark-correct", roomId, playerId: "player-3", turnId: "turn-1" });
+    await vi.waitFor(() =>
+      expect(receivedByServer).toContainEqual({ type: "mark-correct", roomId, playerId: "player-3", turnId: "turn-1" }),
+    );
+
+    connection.close();
+  }, 15_000);
+
+  it("send() is a safe no-op while no socket is currently open, rather than throwing or silently queuing", async () => {
+    const roomId = "room-no-socket-yet";
+    // No mock server listening at all — the socket never reaches OPEN.
+    const connection = connectToRoomResilient(roomId, vi.fn());
+
+    expect(() => connection.send({ type: "start-turn", roomId, playerId: "player-1" })).not.toThrow();
+
+    connection.close();
+  });
 });

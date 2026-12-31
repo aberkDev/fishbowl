@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { resolveJoinCode, submitPrompt } from "../api/client";
-import { connectToRoom, send } from "../ws/socket";
+import { connectToRoom, connectToRoomResilient, send, type ConnectionStatus, type ResilientConnection } from "../ws/socket";
 import { useFishbowlStore } from "../state/store";
 import { useCountdown } from "../hooks/useCountdown";
 import { useRoundPromptFeed, type RoundPromptEntry } from "../hooks/useRoundPromptFeed";
@@ -279,8 +279,12 @@ export function PlayView(): JSX.Element {
   // tallies — see useRoundPromptFeed. Shared with HostView so both
   // screens always agree on exactly the same list.
   const { prompts: roundPrompts, handleMessage: handleRoundPromptMessage } = useRoundPromptFeed(currentRound);
-  const socketRef = useRef<WebSocket | null>(null);
+  const socketRef = useRef<ResilientConnection | null>(null);
   const restoreAttempted = useRef(false);
+  // Starts "connected" rather than "disconnected" — there's no socket at
+  // all yet before the join/restore handshake finishes, and showing a
+  // false "Reconnecting…" banner on the join form itself would be wrong.
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("connected");
   const secondsRemaining = useCountdown(activeTurn?.endsAt ?? null);
 
   useEffect(() => {
@@ -293,8 +297,22 @@ export function PlayView(): JSX.Element {
     };
   }, []);
 
-  /** Shared by the normal join flow and session restore: reacts to the messages every socket can receive regardless of how it was opened. Returns true if it fully handled the message. */
-  function handleCommonMessage(message: ServerToClientMessage, socket: WebSocket): boolean {
+  /**
+   * Shared by the normal join flow and session restore: reacts to the
+   * messages every socket can receive regardless of how it was opened.
+   * Returns true if it fully handled the message.
+   *
+   * `close` defaults to closing whatever's on socketRef — right for every
+   * call site once that's the live connection. The one-time join/restore
+   * handshake (still a bare, short-lived connectToRoom socket, before
+   * socketRef is upgraded to the resilient one below) passes its own, so a
+   * "room-cancelled" that arrives mid-handshake still closes the right
+   * socket instead of silently no-op'ing against a still-null ref.
+   */
+  function handleCommonMessage(
+    message: ServerToClientMessage,
+    close: () => void = () => socketRef.current?.close(),
+  ): boolean {
     // Doesn't affect this function's own true/false contract below — a
     // no-op for any message type it doesn't care about.
     handleRoundPromptMessage(message);
@@ -307,7 +325,7 @@ export function PlayView(): JSX.Element {
       return true;
     }
     if (message.type === "room-cancelled") {
-      socket.close();
+      close();
       socketRef.current = null;
       clearPlayerSession();
       leaveRoom();
@@ -337,16 +355,27 @@ export function PlayView(): JSX.Element {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
-      if (ok) setPlayerId(session.playerId);
-      else {
+      bootstrapSocket.close();
+      if (ok) {
+        setPlayerId(session.playerId);
+        // Hands off to a self-healing connection for the rest of this
+        // session — restoring is itself proof the player's connection
+        // already dropped once (a refresh), so this is exactly the
+        // player most likely to need auto-reconnect going forward.
+        socketRef.current = connectToRoomResilient(
+          session.roomId,
+          (msg) => handleCommonMessage(msg),
+          setConnectionStatus,
+        );
+      } else {
         clearPlayerSession();
         leaveRoom();
       }
       setRestoring(false);
     };
 
-    const socket = connectToRoom(session.roomId, (message) => {
-      if (handleCommonMessage(message, socket)) {
+    const bootstrapSocket = connectToRoom(session.roomId, (message) => {
+      if (handleCommonMessage(message, () => bootstrapSocket.close())) {
         if (!settled && message.type === "room-state") {
           finishRestore(message.state.players.some((p) => p.playerId === session.playerId));
         } else if (!settled) {
@@ -356,7 +385,6 @@ export function PlayView(): JSX.Element {
       }
       if (!settled) finishRestore(false);
     });
-    socketRef.current = socket;
 
     const timeout = setTimeout(() => finishRestore(false), RESTORE_TIMEOUT_MS);
 
@@ -384,7 +412,11 @@ export function PlayView(): JSX.Element {
 
       const joinCode = trimmedCode.toUpperCase();
       setRoom(resolved.roomId, joinCode);
-      const socket = connectToRoom(resolved.roomId, (message) => {
+      // A short-lived bootstrap connection just to register as a new
+      // player and learn our playerId — once "joined" confirms that, it's
+      // handed off to a self-healing connection (see connectToRoomResilient)
+      // for the rest of the session, same as the restore path below.
+      const bootstrapSocket = connectToRoom(resolved.roomId, (message) => {
         if (message.type === "joined") {
           setPlayerId(message.playerId);
           savePlayerSession({
@@ -393,14 +425,19 @@ export function PlayView(): JSX.Element {
             playerId: message.playerId,
             displayName: trimmedName,
           });
+          bootstrapSocket.close();
+          socketRef.current = connectToRoomResilient(
+            resolved.roomId,
+            (msg) => handleCommonMessage(msg),
+            setConnectionStatus,
+          );
           return;
         }
-        handleCommonMessage(message, socket);
+        handleCommonMessage(message, () => bootstrapSocket.close());
       });
-      socketRef.current = socket;
-      socket.addEventListener(
+      bootstrapSocket.addEventListener(
         "open",
-        () => send(socket, { type: "join-room", roomId: resolved.roomId, displayName: trimmedName }),
+        () => send(bootstrapSocket, { type: "join-room", roomId: resolved.roomId, displayName: trimmedName }),
         { once: true },
       );
     } catch (err) {
@@ -412,12 +449,12 @@ export function PlayView(): JSX.Element {
 
   function onPickTeam(teamId: TeamId): void {
     if (!socketRef.current || !roomId || !playerId) return;
-    send(socketRef.current, { type: "join-team", roomId, playerId, teamId });
+    socketRef.current.send({ type: "join-team", roomId, playerId, teamId });
   }
 
   function onLeave(): void {
     if (socketRef.current && roomId && playerId) {
-      send(socketRef.current, { type: "leave-room", roomId, playerId });
+      socketRef.current.send({ type: "leave-room", roomId, playerId });
     }
     socketRef.current?.close();
     socketRef.current = null;
@@ -464,22 +501,22 @@ export function PlayView(): JSX.Element {
       if (!window.confirm(warning)) return;
     }
 
-    send(socketRef.current, { type: "start-game", roomId, playerId });
+    socketRef.current.send({ type: "start-game", roomId, playerId });
   }
 
   function onStartTurn(): void {
     if (!socketRef.current || !roomId || !playerId) return;
-    send(socketRef.current, { type: "start-turn", roomId, playerId });
+    socketRef.current.send({ type: "start-turn", roomId, playerId });
   }
 
   function onMarkCorrect(): void {
     if (!socketRef.current || !roomId || !playerId || !activeTurn) return;
-    send(socketRef.current, { type: "mark-correct", roomId, playerId, turnId: activeTurn.turnId });
+    socketRef.current.send({ type: "mark-correct", roomId, playerId, turnId: activeTurn.turnId });
   }
 
   function onSkip(): void {
     if (!socketRef.current || !roomId || !playerId || !activeTurn) return;
-    send(socketRef.current, { type: "mark-skip", roomId, playerId, turnId: activeTurn.turnId });
+    socketRef.current.send({ type: "mark-skip", roomId, playerId, turnId: activeTurn.turnId });
   }
 
   function onToggleExpanded(targetPlayerId: string): void {
@@ -489,7 +526,7 @@ export function PlayView(): JSX.Element {
   /** Anyone can give anyone (including themselves) props, any time — a crowd-reaction cue, not a turn action. The host's TV does the actual celebrating (an applaud flood on that player's tile); see shared/contracts/wsMessages.ts's "props-given". */
   function onGiveProps(targetPlayerId: string): void {
     if (!socketRef.current || !roomId) return;
-    send(socketRef.current, { type: "give-props", roomId, playerId: targetPlayerId });
+    socketRef.current.send({ type: "give-props", roomId, playerId: targetPlayerId });
     setPropsJustSentTo(targetPlayerId);
     if (propsSentTimeoutRef.current) clearTimeout(propsSentTimeoutRef.current);
     propsSentTimeoutRef.current = setTimeout(() => setPropsJustSentTo(null), 1500);
@@ -497,7 +534,7 @@ export function PlayView(): JSX.Element {
 
   function onReactToPrompt(promptId: string, reaction: PromptReaction): void {
     if (!socketRef.current || !roomId) return;
-    send(socketRef.current, { type: "react-to-prompt", roomId, promptId, reaction });
+    socketRef.current.send({ type: "react-to-prompt", roomId, promptId, reaction });
   }
 
   if (restoring) {
@@ -585,6 +622,11 @@ export function PlayView(): JSX.Element {
     return (
       <main className={styles.container}>
         <h1 className={styles.bigTitle}>fishbowl</h1>
+        {connectionStatus === "disconnected" && (
+          <div className={styles.connectionBanner} data-testid="connection-status-banner">
+            Reconnecting…
+          </div>
+        )}
         <div className={styles.scoreHeader}>
           {currentRound && (
             <p className={styles.roundLabel} data-testid="round-label">
@@ -672,6 +714,11 @@ export function PlayView(): JSX.Element {
   return (
     <main className={styles.container}>
       <h1 className={styles.bigTitle}>fishbowl</h1>
+      {connectionStatus === "disconnected" && (
+        <div className={styles.connectionBanner} data-testid="connection-status-banner">
+          Reconnecting…
+        </div>
+      )}
       <p className={styles.lobbyStatus} data-testid="lobby-status">
         You're in! {me ? `Playing as ${me.displayName}.` : null}
       </p>
