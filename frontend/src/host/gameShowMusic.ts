@@ -1,26 +1,23 @@
-import { useFishVoiceStore } from "./fishVoiceStore";
 import { useMuteStore } from "./muteStore";
 
 /**
  * The "waiting for players" music bed for the host/TV screen: two
  * licensed game-show-style tracks (frontend/public/audio/gameshow-music/),
- * alternating back to back for as long as the lobby's up. Ducks under the
- * fish hosts' own voice lines (see the fishVoiceStore subscription below)
- * so the announcer always reads over the music, the way a real game show
- * mixes it.
+ * alternating back to back for as long as the lobby's up. Stays at one
+ * quiet background level throughout — it used to duck lower while a fish
+ * host was talking and come back up between lines, but that rise/fall
+ * was unwanted, so it now just sits under the voices the whole time.
  */
 
 const TRACK_URLS = ["/audio/gameshow-music/spin-that-wheel.mp3", "/audio/gameshow-music/game-show-airstream.mp3"];
 
-const NORMAL_VOLUME = 0.5;
-const DUCKED_VOLUME = 0.12;
+const MUSIC_VOLUME = 0.12;
 
 let currentAudio: HTMLAudioElement | null = null;
 let nextTrackIndex = 0;
 
 function targetVolume(): number {
-  if (useMuteStore.getState().muted) return 0;
-  return useFishVoiceStore.getState().speakingFishIndex !== null ? DUCKED_VOLUME : NORMAL_VOLUME;
+  return useMuteStore.getState().muted ? 0 : MUSIC_VOLUME;
 }
 
 function playTrack(index: number): void {
@@ -52,9 +49,6 @@ function playTrack(index: number): void {
 
 // Registered once at module load (not per-start) — a no-op while
 // currentAudio is null, i.e. whenever the music isn't actually playing.
-useFishVoiceStore.subscribe(() => {
-  if (currentAudio) currentAudio.volume = targetVolume();
-});
 useMuteStore.subscribe(() => {
   if (currentAudio) currentAudio.volume = targetVolume();
 });

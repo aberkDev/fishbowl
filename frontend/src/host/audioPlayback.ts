@@ -13,6 +13,10 @@ import { useMuteStore } from "./muteStore";
  * synthesis in that case.
  */
 
+// A modest boost over the fish lines' recorded level, per feedback that
+// the voices were a little quiet against the (now constant) music bed.
+const VOICE_GAIN = 1.3;
+
 let currentAudio: HTMLAudioElement | null = null;
 let settleCurrent: ((played: boolean) => void) | null = null;
 
@@ -33,8 +37,15 @@ export async function playAudioUrl(url: string): Promise<boolean> {
       const source = ctx.createMediaElementSource(audio);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
+      // audio.volume tops out at 1 (its natural level) — a real boost
+      // needs an actual gain stage in the graph, placed after the
+      // analyser so the amplitude sampling below still reflects the
+      // voice's natural level, not the boosted one.
+      const gainNode = ctx.createGain();
+      gainNode.gain.value = VOICE_GAIN;
       source.connect(analyser);
-      analyser.connect(ctx.destination);
+      analyser.connect(gainNode);
+      gainNode.connect(ctx.destination);
 
       const data = new Uint8Array(analyser.frequencyBinCount);
       const setSpeakingAmplitude = useFishVoiceStore.getState().setSpeakingAmplitude;
