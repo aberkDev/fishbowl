@@ -622,6 +622,64 @@ describe("round-by-round gameplay", () => {
     socket.close();
   }, 10_000);
 
+  it("keeps all 6 prompts in the round when a whole turn times out with zero correct guesses", async () => {
+    const { roomId, team1Ids, team2Ids } = await setUpRoom(["Aunt Carol"], ["Uncle Bob"]);
+    // 6 prompts, split across both players since PROMPTS_PER_PLAYER caps
+    // any one player at 3.
+    await submitPrompt(roomId, team1Ids[0], "A rubber chicken");
+    await submitPrompt(roomId, team1Ids[0], "A garden gnome");
+    await submitPrompt(roomId, team1Ids[0], "A disco ball");
+    await submitPrompt(roomId, team2Ids[0], "A pirate hat");
+    await submitPrompt(roomId, team2Ids[0], "A kazoo");
+    await submitPrompt(roomId, team2Ids[0], "A lava lamp");
+    await startGame(roomId, team1Ids[0]);
+
+    const socket = connect(roomId);
+    await open(socket);
+    await nextMessage(socket); // initial room-state
+
+    process.env.TURN_TIMER_TEST_MS = "80"; // only this one turn's timer fires fast
+    socket.send(JSON.stringify({ type: "start-turn", roomId, playerId: team1Ids[0] }));
+
+    await nextMessage(socket); // your-prompt
+    await nextMessage(socket); // turn-started
+    const roomStateAfterStart = await nextMessage(socket);
+    expect(roomStateAfterStart.type).toBe("room-state");
+    if (roomStateAfterStart.type === "room-state") {
+      expect(roomStateAfterStart.state.activeTurn?.promptsRemainingInRound).toBe(6);
+    }
+    process.env.TURN_TIMER_TEST_MS = "600000";
+
+    // Carol never marks anything correct or skipped — her whole turn just
+    // runs out the clock while her one dealt prompt sits there unresolved.
+    const turnEnded = await nextMessage(socket);
+    expect(turnEnded).toMatchObject({ type: "turn-ended", roomId, reason: "timeout" });
+
+    const roomStateAfterTimeout = await nextMessage(socket);
+    expect(roomStateAfterTimeout.type).toBe("room-state");
+    if (roomStateAfterTimeout.type === "room-state") {
+      expect(roomStateAfterTimeout.state.scores).toEqual({ "team-1": 0, "team-2": 0 }); // zero correct guesses
+      expect(roomStateAfterTimeout.state.activeTurn).toMatchObject({ teamId: "team-2", clueGiverPlayerId: team2Ids[0] });
+      // All 6 still in play for the next turn — timing out a turn must
+      // never remove a prompt from the round, even when none were ever
+      // accepted.
+      expect(roomStateAfterTimeout.state.activeTurn?.promptsRemainingInRound).toBe(6);
+    }
+
+    socket.send(JSON.stringify({ type: "start-turn", roomId, playerId: team2Ids[0] }));
+    await nextMessage(socket); // your-prompt
+    await nextMessage(socket); // turn-started
+    const bobsRoomState = await nextMessage(socket);
+    expect(bobsRoomState.type).toBe("room-state");
+    if (bobsRoomState.type === "room-state") {
+      // Still all 6, re-randomized for Bob's own turn — none lost to
+      // Carol's timeout, none duplicated either.
+      expect(bobsRoomState.state.activeTurn?.promptsRemainingInRound).toBe(6);
+    }
+
+    socket.close();
+  }, 10_000);
+
   it("rejects a second mark-correct for the same turn racing right behind the first, instead of double-resolving the same prompt", async () => {
     const { roomId, team1Ids } = await setUpRoom(["Aunt Carol"], ["Uncle Bob"]);
     await submitPrompt(roomId, team1Ids[0], "A rubber chicken");

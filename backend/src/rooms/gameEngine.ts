@@ -5,11 +5,12 @@ import { SKIPS_PER_TURN, TURN_SECONDS, type RoundOrdinal, type TeamId } from "..
 /**
  * Round-by-round, turn-by-turn play: round 1 (taboo), round 2 (charades),
  * round 3 (one-word) all draw from the SAME set of submitted prompts,
- * reshuffled fresh at the start of each round — nothing repeats within a
- * round (a correct guess removes it for the rest of that round; a skip
- * only requeues it at the back, same as a timeout interrupting someone
- * mid-prompt does — see handleTimeout), but every prompt is back in play
- * again next round.
+ * reshuffled fresh at the start of each round, and again at the start of
+ * every individual turn within it (see startTurn) — nothing repeats
+ * within a round (a correct guess removes it for the rest of that round;
+ * a skip only requeues it at the back, same as a timeout interrupting
+ * someone mid-prompt does — see handleTimeout), but every prompt is back
+ * in play again next round.
  *
  * Teams alternate every turn; each team has its own rotation pointer
  * (`team1NextIndex`/`team2NextIndex` on the room doc) so a team's players
@@ -160,7 +161,11 @@ export async function startTurn(roomId: string, playerId: string): Promise<Start
 
   const round = turn.round as RoundOrdinal;
   const roundDoc = await collections.rounds().findOne({ roomId, round, endedAt: null });
-  const queue: string[] = (roundDoc?.queue as string[] | undefined) ?? [];
+  // Re-shuffled fresh at the start of every turn, not just once per round —
+  // so which not-yet-accepted prompt comes up next never settles into a
+  // predictable order (e.g. a skipped/requeued prompt always landing at
+  // the back), while nothing is added, dropped, or duplicated.
+  const queue: string[] = shuffled((roundDoc?.queue as string[] | undefined) ?? []);
   if (queue.length === 0) return { ok: false, reason: "no-active-turn" }; // beginRound already guards against this in practice
 
   const promptId = queue[0];
