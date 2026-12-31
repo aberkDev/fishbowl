@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   PROMPT_REACTIONS,
   type PromptReactionCounts,
@@ -17,27 +17,39 @@ function emptyReactionCounts(): PromptReactionCounts {
 }
 
 /**
- * The prompts accepted so far *this round* — plain state built live from
- * "prompt-resolved" broadcasts (never from RoomStateProjection, which
- * only ever carries the cumulative score), plus whatever reaction
- * counts have rolled in for each via "prompt-reaction-updated". Reset
- * the moment `currentRound` changes, so this always reflects only the
- * round that's live right now.
+ * The prompts accepted so far *this round*, kept in sync two ways: seeded
+ * from RoomStateProjection.acceptedPromptsThisRound (durable, computed
+ * fresh on the backend) every time `currentRound` changes — including
+ * the null-to-real-round transition a fresh connection sees on its very
+ * first snapshot — and then merged live against "prompt-resolved"/
+ * "prompt-reaction-updated" broadcasts the same way it always has. This
+ * is what makes a mid-round refresh (or a reconnect after a dropped
+ * socket) recover the list instead of starting from nothing — see
+ * wsMessages.md, which used to document this as a known gap.
  *
  * Shared by HostView (the TV, display-only) and PlayView (phones, where
  * reactions actually get sent) so both screens agree on exactly the
- * same list — see wsMessages.md for the accepted "a reconnect loses
- * this" gap, same one the host's turn-scoped version of this had before
- * it became round-scoped.
+ * same list.
  */
-export function useRoundPromptFeed(currentRound: RoundOrdinal | null): {
+export function useRoundPromptFeed(
+  currentRound: RoundOrdinal | null,
+  seedPrompts: RoundPromptEntry[] = [],
+): {
   prompts: RoundPromptEntry[];
   handleMessage: (message: ServerToClientMessage) => void;
 } {
   const [prompts, setPrompts] = useState<RoundPromptEntry[]>([]);
+  // Read inside the effect below without making it re-fire on every
+  // room-state broadcast — only an actual `currentRound` change (room
+  // state first arriving, or play moving to the next round) should
+  // reseed the list; in between, locally-accumulated live updates (e.g.
+  // a reaction that hasn't made it into the next room-state yet) must
+  // survive untouched.
+  const seedRef = useRef(seedPrompts);
+  seedRef.current = seedPrompts;
 
   useEffect(() => {
-    setPrompts([]);
+    setPrompts(seedRef.current);
   }, [currentRound]);
 
   function handleMessage(message: ServerToClientMessage): void {

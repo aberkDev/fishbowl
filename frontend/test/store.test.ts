@@ -94,4 +94,21 @@ describe("useFishbowlStore.applyRoomState", () => {
 
     expect(useFishbowlStore.getState().players[0].promptCount).toBe(2);
   });
+
+  it("carries acceptedPromptsThisRound through, defaulting to empty for a fixture that omits it", () => {
+    useFishbowlStore.getState().applyRoomState(
+      roomState({
+        currentRound: 1,
+        acceptedPromptsThisRound: [
+          { promptId: "p1", text: "Elephant", reactionCounts: { "😂": 1, "👍": 0, "👎": 0, "😍": 0, "😴": 0 } },
+        ],
+      }),
+    );
+    expect(useFishbowlStore.getState().acceptedPromptsThisRound).toEqual([
+      { promptId: "p1", text: "Elephant", reactionCounts: { "😂": 1, "👍": 0, "👎": 0, "😍": 0, "😴": 0 } },
+    ]);
+
+    useFishbowlStore.getState().applyRoomState(roomState({ currentRound: 2 }));
+    expect(useFishbowlStore.getState().acceptedPromptsThisRound).toEqual([]);
+  });
 });

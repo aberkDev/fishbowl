@@ -2,7 +2,14 @@ import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import { MongoDBContainer, type StartedMongoDBContainer } from "@testcontainers/mongodb";
 import { buildApp } from "../../src/app.js";
 import { connectMongo, disconnectMongo } from "../../src/db/mongo.js";
-import { addPlayer, createRoom, setPlayerTeam, startGame, submitPrompt } from "../../src/rooms/roomService.js";
+import {
+  addPlayer,
+  createRoom,
+  recordPromptReaction,
+  setPlayerTeam,
+  startGame,
+  submitPrompt,
+} from "../../src/rooms/roomService.js";
 import type { FastifyInstance } from "fastify";
 import { makeWsTestHelpers } from "./wsTestHelpers.js";
 
@@ -229,6 +236,187 @@ describe("round-by-round gameplay", () => {
     const rejected = await nextMessage(socket);
     expect(rejected).toEqual({ type: "error", message: "no skips left this turn" });
     socket.close();
+  });
+
+  it("works through a whole round's prompt pool exactly once each, with a skipped prompt coming back around rather than being lost", async () => {
+    const { roomId, team1Ids, team2Ids } = await setUpRoom(["Aunt Carol"], ["Uncle Bob"]);
+    const promptIds: string[] = [];
+    // Split across both players — PROMPTS_PER_PLAYER caps any one player at 3.
+    for (const [playerId, text] of [
+      [team1Ids[0], "A rubber chicken"],
+      [team1Ids[0], "A garden gnome"],
+      [team2Ids[0], "A disco ball"],
+      [team2Ids[0], "A kazoo"],
+    ] as const) {
+      const submitted = await submitPrompt(roomId, playerId, text);
+      if (!submitted.ok) throw new Error("expected prompt to submit");
+      promptIds.push(submitted.promptId);
+    }
+    await startGame(roomId, team1Ids[0]);
+
+    const socket = connect(roomId);
+    await open(socket);
+    await nextMessage(socket); // initial room-state
+
+    socket.send(JSON.stringify({ type: "start-turn", roomId, playerId: team1Ids[0] }));
+    let current = await nextMessage(socket);
+    if (current.type !== "your-prompt") throw new Error("expected your-prompt");
+    await nextMessage(socket); // turn-started
+    await nextMessage(socket); // room-state
+
+    const correctOrder: string[] = [];
+    const everSkipped = new Set<string>();
+    let usedSkip = false;
+
+    for (;;) {
+      if (current.type !== "your-prompt") throw new Error("expected your-prompt");
+      const { promptId, turnId } = current;
+
+      if (!usedSkip) {
+        // Only one skip is allowed per turn (SKIPS_PER_TURN), so this is
+        // the one chance to prove a skipped prompt isn't lost — it must
+        // still turn up again later and eventually be marked correct.
+        usedSkip = true;
+        everSkipped.add(promptId);
+        socket.send(JSON.stringify({ type: "mark-skip", roomId, playerId: team1Ids[0], turnId }));
+
+        const resolved = await nextMessage(socket);
+        expect(resolved).toMatchObject({ type: "prompt-resolved", promptId, outcome: "skipped" });
+
+        current = await nextMessage(socket); // the other prompt(s) come up first, never an immediate repeat
+        if (current.type !== "your-prompt") throw new Error("expected your-prompt");
+        expect(current.promptId).not.toBe(promptId);
+        await nextMessage(socket); // room-state
+        continue;
+      }
+
+      socket.send(JSON.stringify({ type: "mark-correct", roomId, playerId: team1Ids[0], turnId }));
+      const resolved = await nextMessage(socket);
+      expect(resolved).toMatchObject({ type: "prompt-resolved", promptId, outcome: "correct" });
+      correctOrder.push(promptId);
+
+      const next = await nextMessage(socket);
+      if (next.type === "your-prompt") {
+        current = next;
+        await nextMessage(socket); // room-state
+        continue;
+      }
+
+      expect(next).toEqual({ type: "turn-ended", roomId, turnId, reason: "round-complete" });
+      const roundEnded = await nextMessage(socket);
+      expect(roundEnded).toEqual({ type: "round-ended", roomId, round: 1 });
+      await nextMessage(socket); // room-state (round 2's forced-continuation turn)
+      break;
+    }
+
+    // Every submitted prompt was eventually accepted, exactly once each —
+    // the skipped one came back around instead of being lost, and no
+    // prompt (skipped or not) was ever dealt out and accepted twice.
+    expect(everSkipped.size).toBeGreaterThan(0);
+    expect(correctOrder).toHaveLength(promptIds.length);
+    expect(new Set(correctOrder).size).toBe(promptIds.length);
+    expect(new Set(correctOrder)).toEqual(new Set(promptIds));
+    for (const id of everSkipped) expect(correctOrder).toContain(id);
+
+    socket.close();
+  });
+
+  it("rebuilds acceptedPromptsThisRound for a client that (re)connects mid-round, so a refresh or dropped socket doesn't lose it", async () => {
+    const { roomId, team1Ids, team2Ids } = await setUpRoom(["Aunt Carol"], ["Uncle Bob"]);
+    const promptIds: string[] = [];
+    for (const [playerId, text] of [
+      [team1Ids[0], "A rubber chicken"],
+      [team1Ids[0], "A garden gnome"],
+      [team2Ids[0], "A disco ball"],
+    ] as const) {
+      const submitted = await submitPrompt(roomId, playerId, text);
+      if (!submitted.ok) throw new Error("expected prompt to submit");
+      promptIds.push(submitted.promptId);
+    }
+    await startGame(roomId, team1Ids[0]);
+
+    const clueGiver = connect(roomId);
+    await open(clueGiver);
+    await nextMessage(clueGiver); // initial room-state
+
+    clueGiver.send(JSON.stringify({ type: "start-turn", roomId, playerId: team1Ids[0] }));
+    let current = await nextMessage(clueGiver);
+    if (current.type !== "your-prompt") throw new Error("expected your-prompt");
+    await nextMessage(clueGiver); // turn-started
+    await nextMessage(clueGiver); // room-state
+
+    // Accept the first prompt and react to it, leaving the second "in
+    // hand" (dealt, not yet resolved) and the third still in the queue.
+    clueGiver.send(JSON.stringify({ type: "mark-correct", roomId, playerId: team1Ids[0], turnId: current.turnId }));
+    const firstResolved = await nextMessage(clueGiver);
+    if (firstResolved.type !== "prompt-resolved") throw new Error("expected prompt-resolved");
+    const acceptedFirstId = firstResolved.promptId;
+    current = await nextMessage(clueGiver); // your-prompt (second prompt)
+    await nextMessage(clueGiver); // room-state
+    await recordPromptReaction(roomId, acceptedFirstId, "😂");
+
+    // A second client connecting now — standing in for a refreshed phone
+    // or TV, or a dropped socket reconnecting — should see the accepted
+    // prompt (with its reaction) right away, and nothing still in hand
+    // or not yet dealt.
+    const refreshed = connect(roomId);
+    await open(refreshed);
+    const snapshot = await nextMessage(refreshed);
+    expect(snapshot.type).toBe("room-state");
+    if (snapshot.type === "room-state") {
+      expect(snapshot.state.currentRound).toBe(1);
+      expect(snapshot.state.acceptedPromptsThisRound).toEqual([
+        {
+          promptId: acceptedFirstId,
+          text: expect.any(String),
+          reactionCounts: { "😂": 1, "👍": 0, "👎": 0, "😍": 0, "😴": 0 },
+        },
+      ]);
+    }
+
+    // Accepting the second prompt — the one that was only "in hand" when
+    // the refreshed client connected — broadcasts to it too, and it
+    // should now show up alongside the first, in acceptance order.
+    if (current.type !== "your-prompt") throw new Error("expected your-prompt");
+    const acceptedSecondId = current.promptId;
+    clueGiver.send(JSON.stringify({ type: "mark-correct", roomId, playerId: team1Ids[0], turnId: current.turnId }));
+    await nextMessage(clueGiver); // prompt-resolved
+    current = await nextMessage(clueGiver); // your-prompt (third/last prompt)
+    await nextMessage(clueGiver); // room-state
+
+    await nextMessage(refreshed); // prompt-resolved
+    const snapshotAfterSecond = await nextMessage(refreshed); // room-state
+    expect(snapshotAfterSecond.type).toBe("room-state");
+    if (snapshotAfterSecond.type === "room-state") {
+      expect(snapshotAfterSecond.state.acceptedPromptsThisRound?.map((p) => p.promptId)).toEqual([
+        acceptedFirstId,
+        acceptedSecondId,
+      ]);
+    }
+
+    // Finishing the round (the last prompt) ends round 1 and opens round
+    // 2 — which hasn't had anything accepted in it yet, so the list
+    // resets to empty rather than carrying round 1's prompts forward.
+    if (current.type !== "your-prompt") throw new Error("expected your-prompt");
+    clueGiver.send(JSON.stringify({ type: "mark-correct", roomId, playerId: team1Ids[0], turnId: current.turnId }));
+    await nextMessage(clueGiver); // prompt-resolved
+    await nextMessage(clueGiver); // turn-ended (round-complete)
+    await nextMessage(clueGiver); // round-ended
+    await nextMessage(clueGiver); // room-state
+
+    await nextMessage(refreshed); // prompt-resolved
+    await nextMessage(refreshed); // turn-ended
+    await nextMessage(refreshed); // round-ended
+    const roundTwoSnapshot = await nextMessage(refreshed); // room-state
+    expect(roundTwoSnapshot.type).toBe("room-state");
+    if (roundTwoSnapshot.type === "room-state") {
+      expect(roundTwoSnapshot.state.currentRound).toBe(2);
+      expect(roundTwoSnapshot.state.acceptedPromptsThisRound).toEqual([]);
+    }
+
+    void promptIds;
+    clueGiver.close();
+    refreshed.close();
   });
 
   it("ends a round immediately when its last prompt is guessed mid-turn, carrying the clue-giver's remaining time into the next round", async () => {

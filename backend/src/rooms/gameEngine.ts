@@ -281,8 +281,10 @@ export async function resolvePrompt(
     await collections.rooms().updateOne({ roomId }, { $inc: { [`scores.${teamId}`]: 1 } });
     // playerId here is always the turn's own clue-giver (checked above),
     // never the prompt's author — this is what the summary's per-player
-    // "acceptedPrompts" count is grouped by.
-    await appendEvent(roomId, "prompt-correct", { turnId, promptId, teamId, clueGiverPlayerId: playerId });
+    // "acceptedPrompts" count is grouped by. `round` lets
+    // getAcceptedPromptsForRound (roomService.ts) query this round's
+    // accepted prompts directly, without joining through `turns`.
+    await appendEvent(roomId, "prompt-correct", { turnId, promptId, teamId, clueGiverPlayerId: playerId, round });
   } else {
     queue.push(promptId); // requeued at the back — not immediately redrawable
     await collections.turns().updateOne({ turnId }, { $inc: { skipsRemaining: -1 } });

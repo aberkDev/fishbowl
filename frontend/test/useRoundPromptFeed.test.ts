@@ -71,6 +71,41 @@ describe("useRoundPromptFeed", () => {
     expect(result.current.prompts).toHaveLength(0);
   });
 
+  it("seeds from RoomStateProjection.acceptedPromptsThisRound, so a refresh or reconnect mid-round doesn't start empty", () => {
+    const seed = [
+      { promptId: "p1", text: "Elephant", reactionCounts: { "😂": 2, "👍": 0, "👎": 0, "😍": 0, "😴": 0 } },
+    ];
+    const { result } = renderHook(({ round, seedPrompts }) => useRoundPromptFeed(round, seedPrompts), {
+      initialProps: { round: 1 as 1 | 2 | 3, seedPrompts: seed },
+    });
+
+    expect(result.current.prompts).toEqual(seed);
+
+    // A reaction broadcast arriving afterwards still merges in normally.
+    act(() => {
+      result.current.handleMessage({
+        type: "prompt-reaction-updated",
+        roomId: "room-1",
+        promptId: "p1",
+        counts: { "😂": 3, "👍": 0, "👎": 0, "😍": 0, "😴": 0 },
+      });
+    });
+    expect(result.current.prompts[0].reactionCounts["😂"]).toBe(3);
+  });
+
+  it("reseeds (rather than clearing) when currentRound changes and a new seed is passed for the new round", () => {
+    const { result, rerender } = renderHook(
+      ({ round, seedPrompts }: { round: 1 | 2 | 3; seedPrompts: Parameters<typeof useRoundPromptFeed>[1] }) =>
+        useRoundPromptFeed(round, seedPrompts),
+      { initialProps: { round: 1, seedPrompts: [] } },
+    );
+    expect(result.current.prompts).toHaveLength(0);
+
+    const roundTwoSeed = [{ promptId: "p9", text: "Yak", reactionCounts: { "😂": 0, "👍": 0, "👎": 0, "😍": 0, "😴": 0 } }];
+    rerender({ round: 2, seedPrompts: roundTwoSeed });
+    expect(result.current.prompts).toEqual(roundTwoSeed);
+  });
+
   it("ignores every other message type", () => {
     const { result } = renderHook(() => useRoundPromptFeed(1));
 

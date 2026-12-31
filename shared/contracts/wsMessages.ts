@@ -123,6 +123,26 @@ export interface RoomStateProjection {
    * stale one undo a fresher count on screen.
    */
   latestEventNumber?: number;
+  /**
+   * Every prompt accepted ("correct") so far in `currentRound`, oldest
+   * first, with its live reaction tally — the exact shape both HostView
+   * and PlayView otherwise build live from "prompt-resolved"/
+   * "prompt-reaction-updated" broadcasts (see useRoundPromptFeed on the
+   * frontend), but computed fresh from durable state here so a client
+   * that (re)connects mid-round — a phone or the TV refreshed, or a
+   * dropped socket reconnecting — gets the same list back instead of
+   * starting from nothing. Empty whenever currentRound is null. Optional
+   * only so hand-built test fixtures that predate this field don't all
+   * need updating; the real server always sets it.
+   */
+  acceptedPromptsThisRound?: AcceptedRoundPrompt[];
+}
+
+/** One prompt accepted so far in the room's current round — see RoomStateProjection.acceptedPromptsThisRound. */
+export interface AcceptedRoundPrompt {
+  promptId: PromptId;
+  text: string;
+  reactionCounts: PromptReactionCounts;
 }
 
 /**

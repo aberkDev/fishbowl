@@ -105,6 +105,7 @@ describe("WS /ws/rooms/:roomId", () => {
         activeTurn: null,
         teamNextIndex: { "team-1": 0, "team-2": 0 },
         latestEventNumber: expect.any(Number),
+        acceptedPromptsThisRound: [],
       },
     });
 

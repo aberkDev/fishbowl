@@ -247,6 +247,7 @@ export function PlayView(): JSX.Element {
     scores,
     activeTurn,
     teamNextIndex,
+    acceptedPromptsThisRound,
     setRoom,
     setPlayerId,
     applyRoomState,
@@ -278,8 +279,13 @@ export function PlayView(): JSX.Element {
   const propsSentTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The prompts accepted so far this round, plus their live reaction
   // tallies — see useRoundPromptFeed. Shared with HostView so both
-  // screens always agree on exactly the same list.
-  const { prompts: roundPrompts, handleMessage: handleRoundPromptMessage } = useRoundPromptFeed(currentRound);
+  // screens always agree on exactly the same list. Seeded from the
+  // store so a phone that refreshes or reconnects mid-round still has
+  // it to react to, not just whatever's broadcast from here on.
+  const { prompts: roundPrompts, handleMessage: handleRoundPromptMessage } = useRoundPromptFeed(
+    currentRound,
+    acceptedPromptsThisRound,
+  );
   const socketRef = useRef<ResilientConnection | null>(null);
   const restoreAttempted = useRef(false);
   // Starts "connected" rather than "disconnected" — there's no socket at

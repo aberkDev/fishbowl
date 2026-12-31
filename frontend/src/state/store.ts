@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type {
+  AcceptedRoundPrompt,
   ActiveTurnProjection,
   PlayerProjection,
   RoomStateProjection,
@@ -34,6 +35,8 @@ interface FishbowlState {
   activeTurn: ActiveTurnProjection | null;
   /** Per team: the index into that team's own roster (joinedAt order) of whoever's up now/next for them — see ActiveTurnProjection's doc comment on the server side. */
   teamNextIndex: Record<TeamId, number>;
+  /** Every prompt accepted so far in `currentRound`, with its live reaction tally — see RoomStateProjection.acceptedPromptsThisRound. Seeds useRoundPromptFeed so a mid-round refresh/reconnect doesn't lose this. */
+  acceptedPromptsThisRound: AcceptedRoundPrompt[];
   /**
    * The latestEventNumber of the most recent room-state actually applied —
    * not exposed to components, just applyRoomState's own ordering check.
@@ -69,6 +72,7 @@ export const useFishbowlStore = create<FishbowlState>((set, get) => ({
   activeTurn: null,
   teamNextIndex: ZERO_ROTATION,
   latestEventNumber: null,
+  acceptedPromptsThisRound: [],
 
   setRoom: (roomId, joinCode) => set({ roomId, joinCode }),
   setPlayerId: (playerId) => set({ playerId }),
@@ -89,6 +93,7 @@ export const useFishbowlStore = create<FishbowlState>((set, get) => ({
       activeTurn: state.activeTurn,
       teamNextIndex: state.teamNextIndex,
       latestEventNumber: state.latestEventNumber ?? current,
+      acceptedPromptsThisRound: state.acceptedPromptsThisRound ?? [],
     });
   },
   leaveRoom: () =>
@@ -103,5 +108,6 @@ export const useFishbowlStore = create<FishbowlState>((set, get) => ({
       activeTurn: null,
       teamNextIndex: ZERO_ROTATION,
       latestEventNumber: null,
+      acceptedPromptsThisRound: [],
     }),
 }));

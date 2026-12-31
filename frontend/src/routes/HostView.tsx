@@ -56,6 +56,7 @@ export function HostView(): JSX.Element {
     scores,
     activeTurn,
     teamNextIndex,
+    acceptedPromptsThisRound,
     setRoom,
     applyRoomState,
     leaveRoom,
@@ -69,10 +70,14 @@ export function HostView(): JSX.Element {
   const [recoverCode, setRecoverCode] = useState("");
   const [recovering, setRecovering] = useState(false);
   // The prompts accepted so far *this round*, plus their live reaction
-  // tallies — see useRoundPromptFeed. A host that recovers mid-round
-  // (see onRecover) won't see anything from before it reconnected —
-  // only live broadcasts from here on populate this, by design.
-  const { prompts: roundPrompts, handleMessage: handleRoundPromptMessage } = useRoundPromptFeed(currentRound);
+  // tallies — see useRoundPromptFeed. Seeded from the store's own
+  // acceptedPromptsThisRound (itself from the latest room-state), so a
+  // host that recovers mid-round (see onRecover) sees the full list
+  // right away instead of only what's broadcast from here on.
+  const { prompts: roundPrompts, handleMessage: handleRoundPromptMessage } = useRoundPromptFeed(
+    currentRound,
+    acceptedPromptsThisRound,
+  );
   // A behind-the-scenes connectivity check: connectToRoomResilient (see
   // ws/socket.ts) watches the socket's close/error events plus a
   // periodic readyState poll, and reconnects on its own the moment

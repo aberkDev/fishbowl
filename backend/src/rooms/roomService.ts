@@ -2,6 +2,7 @@ import { collections } from "../db/mongo.js";
 import { generateId, generateJoinCode } from "./ids.js";
 import { beginRound } from "./gameEngine.js";
 import type {
+  AcceptedRoundPrompt,
   ActiveTurnProjection,
   FastestStart,
   GameSummaryProjection,
@@ -157,12 +158,14 @@ export async function getRoomState(roomId: RoomId): Promise<RoomStateProjection 
     promptCount: promptCounts.get(p.playerId as string) ?? 0,
   }));
 
+  const currentRound = (room.currentRound as RoundOrdinal | null) ?? null;
+
   return {
     roomId,
     joinCode: room.joinCode as string,
     status: room.status as RoomStatus,
     players: projected,
-    currentRound: (room.currentRound as RoundOrdinal | null) ?? null,
+    currentRound,
     scores: (room.scores as Scores | undefined) ?? { "team-1": 0, "team-2": 0 },
     activeTurn: await projectActiveTurn(roomId, room.activeTurnId as string | null | undefined),
     teamNextIndex: {
@@ -170,7 +173,37 @@ export async function getRoomState(roomId: RoomId): Promise<RoomStateProjection 
       "team-2": (room.team2NextIndex as number | undefined) ?? 0,
     },
     latestEventNumber: await getLatestEventNumber(roomId),
+    acceptedPromptsThisRound: currentRound == null ? [] : await getAcceptedPromptsForRound(roomId, currentRound),
   };
+}
+
+/**
+ * Every prompt accepted ("correct") so far in this round, oldest first,
+ * with its live reaction tally — rebuilt from the durable `events` log
+ * and the `prompts` collection's own persisted reactionCounts, rather
+ * than kept anywhere in memory, so a client that (re)connects mid-round
+ * sees exactly what it would have if it had never disconnected. See
+ * RoomStateProjection.acceptedPromptsThisRound.
+ */
+async function getAcceptedPromptsForRound(roomId: RoomId, round: RoundOrdinal): Promise<AcceptedRoundPrompt[]> {
+  const acceptedEvents = await collections
+    .events()
+    .find({ roomId, type: "prompt-correct", "payload.round": round })
+    .sort({ at: 1 })
+    .toArray();
+
+  const entries: AcceptedRoundPrompt[] = [];
+  for (const event of acceptedEvents) {
+    const promptId = (event.payload as { promptId: string }).promptId;
+    const promptDoc = await collections.prompts().findOne({ roomId, promptId });
+    if (!promptDoc) continue; // shouldn't happen, but a missing prompt is simply left out rather than crashing the whole snapshot
+    entries.push({
+      promptId,
+      text: promptDoc.text as string,
+      reactionCounts: { ...emptyReactionCounts(), ...(promptDoc.reactionCounts as Partial<PromptReactionCounts> | undefined) },
+    });
+  }
+  return entries;
 }
 
 async function projectActiveTurn(roomId: RoomId, activeTurnId: string | null | undefined): Promise<ActiveTurnProjection | null> {
