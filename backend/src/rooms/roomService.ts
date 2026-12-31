@@ -3,7 +3,13 @@ import { generateId, generateJoinCode } from "./ids.js";
 import { beginRound } from "./gameEngine.js";
 import type {
   ActiveTurnProjection,
+  FastestStart,
+  GameSummaryProjection,
   PlayerProjection,
+  PlayerStanding,
+  PromptHighlight,
+  PromptReaction,
+  PromptReactionCounts,
   RoomId,
   RoomStateProjection,
   RoomStatus,
@@ -11,7 +17,7 @@ import type {
   Scores,
   TeamId,
 } from "../../../shared/contracts/wsMessages.js";
-import { PROMPTS_PER_PLAYER } from "../../../shared/contracts/wsMessages.js";
+import { PROMPT_REACTIONS, PROMPTS_PER_PLAYER } from "../../../shared/contracts/wsMessages.js";
 
 /**
  * Room/lobby persistence. `rooms` and `players` hold current state (what
@@ -226,6 +232,152 @@ export async function submitPrompt(roomId: RoomId, playerId: string, text: strin
   });
   await appendEvent(roomId, "prompt-submitted", { promptId, playerId });
   return { ok: true, promptId };
+}
+
+function emptyReactionCounts(): PromptReactionCounts {
+  return Object.fromEntries(PROMPT_REACTIONS.map((reaction) => [reaction, 0])) as PromptReactionCounts;
+}
+
+/** Persists one more tally for this reaction on this prompt (durable — survives a restart, unlike the in-memory tally this replaced) and returns the prompt's full updated tally, defaulted to 0 for any reaction it's never gotten. Null if the prompt doesn't exist. */
+export async function recordPromptReaction(
+  roomId: RoomId,
+  promptId: string,
+  reaction: PromptReaction,
+): Promise<PromptReactionCounts | null> {
+  const updated = await collections
+    .prompts()
+    .findOneAndUpdate({ roomId, promptId }, { $inc: { [`reactionCounts.${reaction}`]: 1 } }, { returnDocument: "after" });
+  if (!updated) return null;
+  return { ...emptyReactionCounts(), ...(updated.reactionCounts as Partial<PromptReactionCounts> | undefined) };
+}
+
+/** A "give-props" tap is anonymous and untied to any turn — just a durable count of who's been the *target*, logged to the event stream rather than the player doc itself (same spirit as prompt reactions). Feeds the end-of-game summary's per-player points. */
+export async function recordPropsGiven(roomId: RoomId, targetPlayerId: string): Promise<void> {
+  await appendEvent(roomId, "props-given", { targetPlayerId });
+}
+
+const ACCEPTED_PROMPT_POINTS = 100;
+const PROPS_RECEIVED_POINTS = 20;
+
+async function countAcceptedPromptsByClueGiver(roomId: RoomId): Promise<Map<string, number>> {
+  const rows = await collections
+    .events()
+    .aggregate<{ _id: string; count: number }>([
+      { $match: { roomId, type: "prompt-correct" } },
+      { $group: { _id: "$payload.clueGiverPlayerId", count: { $sum: 1 } } },
+    ])
+    .toArray();
+  return new Map(rows.map((r) => [r._id, r.count]));
+}
+
+async function countPropsReceivedByPlayer(roomId: RoomId): Promise<Map<string, number>> {
+  const rows = await collections
+    .events()
+    .aggregate<{ _id: string; count: number }>([
+      { $match: { roomId, type: "props-given" } },
+      { $group: { _id: "$payload.targetPlayerId", count: { $sum: 1 } } },
+    ])
+    .toArray();
+  return new Map(rows.map((r) => [r._id, r.count]));
+}
+
+async function getTopReactedPrompt(roomId: RoomId, reaction: PromptReaction): Promise<PromptHighlight | null> {
+  const prompts = await collections
+    .prompts()
+    .find({ roomId, [`reactionCounts.${reaction}`]: { $gt: 0 } })
+    .sort({ [`reactionCounts.${reaction}`]: -1 })
+    .limit(1)
+    .toArray();
+  if (prompts.length === 0) return null;
+
+  const prompt = prompts[0];
+  const author = await collections.players().findOne({ roomId, playerId: prompt.playerId });
+  return {
+    promptId: prompt.promptId as string,
+    text: prompt.text as string,
+    authorPlayerId: prompt.playerId as string,
+    authorDisplayName: (author?.displayName as string | undefined) ?? "Unknown",
+    reactionCounts: { ...emptyReactionCounts(), ...(prompt.reactionCounts as Partial<PromptReactionCounts> | undefined) },
+  };
+}
+
+/** The gap between a turn opening (becoming theirs to start) and them actually tapping "Start" — never any part of the turn itself. Only considers turns that actually started; a game with none (e.g. cancelled before the first Start) has no fastest-start to report. */
+async function getFastestStart(roomId: RoomId): Promise<FastestStart | null> {
+  const turns = await collections
+    .turns()
+    .find({ roomId, startedAt: { $ne: null }, createdAt: { $ne: null } })
+    .toArray();
+
+  let best: { clueGiverPlayerId: string; teamId: TeamId; seconds: number } | null = null;
+  for (const turn of turns) {
+    const seconds = ((turn.startedAt as Date).getTime() - (turn.createdAt as Date).getTime()) / 1000;
+    if (best === null || seconds < best.seconds) {
+      best = { clueGiverPlayerId: turn.clueGiverPlayerId as string, teamId: turn.teamId as TeamId, seconds };
+    }
+  }
+  if (!best) return null;
+
+  const player = await collections.players().findOne({ roomId, playerId: best.clueGiverPlayerId });
+  return {
+    playerId: best.clueGiverPlayerId,
+    displayName: (player?.displayName as string | undefined) ?? "Unknown",
+    teamId: best.teamId,
+    // One decimal place is plenty of precision for a human-facing stat.
+    seconds: Math.round(best.seconds * 10) / 10,
+  };
+}
+
+/**
+ * The full end-of-game recap — GET /rooms/:roomId/results. Null only if
+ * the room itself doesn't exist (or was cancelled); meaningful any time
+ * otherwise, but only really intended to be shown once status is
+ * "completed", since every count here is a running total up to now.
+ */
+export async function getGameSummary(roomId: RoomId): Promise<GameSummaryProjection | null> {
+  const room = await collections.rooms().findOne({ roomId, status: { $ne: "cancelled" } });
+  if (!room) return null;
+
+  const players = await collections.players().find({ roomId }).sort({ joinedAt: 1 }).toArray();
+  const [acceptedByPlayer, propsByPlayer] = await Promise.all([
+    countAcceptedPromptsByClueGiver(roomId),
+    countPropsReceivedByPlayer(roomId),
+  ]);
+
+  const standings: PlayerStanding[] = players
+    // A player who joined without ever picking a team (e.g. mid-game)
+    // doesn't fit a team-scoped standings/MVP view.
+    .filter((p) => p.teamId != null)
+    .map((p) => {
+      const playerId = p.playerId as string;
+      const acceptedPrompts = acceptedByPlayer.get(playerId) ?? 0;
+      const propsReceived = propsByPlayer.get(playerId) ?? 0;
+      return {
+        playerId,
+        displayName: p.displayName as string,
+        teamId: p.teamId as TeamId,
+        acceptedPrompts,
+        propsReceived,
+        points: acceptedPrompts * ACCEPTED_PROMPT_POINTS + propsReceived * PROPS_RECEIVED_POINTS,
+      };
+    })
+    .sort((a, b) => b.points - a.points);
+
+  const scores = (room.scores as Scores | undefined) ?? { "team-1": 0, "team-2": 0 };
+  const winningTeamId: TeamId | null =
+    scores["team-1"] === scores["team-2"] ? null : scores["team-1"] > scores["team-2"] ? "team-1" : "team-2";
+
+  // On a tie there's no winning team to restrict the MVP search to — the
+  // highest scorer overall is the closest sensible fallback.
+  const mvpPool = winningTeamId ? standings.filter((s) => s.teamId === winningTeamId) : standings;
+  const mvp = mvpPool.length > 0 ? mvpPool[0] : null;
+
+  const [funniestPrompt, mostDislikedPrompt] = await Promise.all([
+    getTopReactedPrompt(roomId, "😂"),
+    getTopReactedPrompt(roomId, "👎"),
+  ]);
+  const fastestStart = await getFastestStart(roomId);
+
+  return { roomId, scores, winningTeamId, mvp, standings, funniestPrompt, mostDislikedPrompt, fastestStart };
 }
 
 async function appendEvent(roomId: RoomId, type: string, payload: unknown): Promise<void> {

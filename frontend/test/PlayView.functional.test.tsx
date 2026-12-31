@@ -13,6 +13,10 @@ vi.mock("../src/api/client", () => ({
     code.toUpperCase() === "ABCD" ? { roomId: "room-1" } : null,
   ),
   submitPrompt: vi.fn(async () => ({ ok: true, promptId: "prompt-1" })),
+  // The end-of-game dashboard's own fetch — null keeps it a no-op here,
+  // same as a room with nothing to recap; GameSummaryDashboard.test.tsx
+  // covers its actual rendering.
+  fetchGameSummary: vi.fn(async () => null),
 }));
 
 let lastOnMessage: ((message: unknown) => void) | null = null;

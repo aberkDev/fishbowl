@@ -1,8 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { WebSocket as Socket } from "ws";
-import type { ClientToServerMessage, PromptReaction, PromptReactionCounts, ServerToClientMessage } from "../../../shared/contracts/wsMessages.js";
-import { PROMPT_REACTIONS } from "../../../shared/contracts/wsMessages.js";
-import { addPlayer, getRoomState, removePlayer, setPlayerTeam, startGame } from "../rooms/roomService.js";
+import type { ClientToServerMessage, ServerToClientMessage } from "../../../shared/contracts/wsMessages.js";
+import { addPlayer, getRoomState, recordPromptReaction, recordPropsGiven, removePlayer, setPlayerTeam, startGame } from "../rooms/roomService.js";
 import { handleTimeout, resolvePrompt, startTurn } from "../rooms/gameEngine.js";
 
 /**
@@ -22,18 +21,6 @@ import { handleTimeout, resolvePrompt, startTurn } from "../rooms/gameEngine.js"
  */
 const roomSockets = new Map<string, Set<Socket>>();
 const turnTimers = new Map<string, NodeJS.Timeout>();
-/**
- * promptId -> that prompt's live reaction tally. In-memory and
- * per-process, same caveat as roomSockets/turnTimers above — these
- * counts are a live crowd-reaction cue, not durable game state, so
- * there's nothing to rebuild after a restart. Keyed by promptId alone
- * (not also by roomId) since promptIds are already globally unique.
- */
-const promptReactionCounts = new Map<string, PromptReactionCounts>();
-
-function emptyReactionCounts(): PromptReactionCounts {
-  return Object.fromEntries(PROMPT_REACTIONS.map((reaction) => [reaction, 0])) as PromptReactionCounts;
-}
 
 export async function gameSocketRoutes(app: FastifyInstance): Promise<void> {
   app.get("/ws/rooms/:roomId", { websocket: true }, (socket: Socket, req) => {
@@ -184,10 +171,9 @@ async function handleMessage(roomId: string, socket: Socket, message: ClientToSe
       return;
     }
     case "give-props": {
-      // A lightweight crowd-reaction, not game state — no turn, no score,
-      // not even tied to who's sending it. Just confirm the target is
-      // actually a player in this room, then broadcast; the host screen
-      // does the rest (floods that tile with an applaud animation).
+      // A lightweight crowd-reaction, not tied to who's sending it — but
+      // who *received* it is durable (see recordPropsGiven), since the
+      // end-of-game summary scores a player partly by props received.
       const state = await getRoomState(roomId);
       if (!state) {
         send(socket, { type: "error", message: "no such room" });
@@ -198,20 +184,28 @@ async function handleMessage(roomId: string, socket: Socket, message: ClientToSe
         send(socket, { type: "error", message: "no such player in this room" });
         return;
       }
+      await recordPropsGiven(roomId, message.playerId);
       await broadcastAll(roomId, { type: "props-given", roomId, playerId: message.playerId });
       return;
     }
     case "react-to-prompt": {
       // Same lightweight, uncapped, anonymous shape as give-props — just
-      // confirm the room's real, then broadcast the updated tally. Not
-      // tied to a turn or whether that promptId is still "live" in any
-      // way; a stray reaction to an already-stale promptId is harmless.
+      // confirm the room's real, then persist and broadcast the updated
+      // tally. Not tied to a turn or whether that promptId is still
+      // "live" in any way; a stray reaction to an already-stale promptId
+      // is harmless. Durable (see recordPromptReaction), unlike the
+      // in-memory tally this replaced, since the end-of-game summary's
+      // funniest/most-disliked-prompt highlights read it back later.
       const state = await getRoomState(roomId);
       if (!state) {
         send(socket, { type: "error", message: "no such room" });
         return;
       }
-      const counts = incrementPromptReaction(message.promptId, message.reaction);
+      const counts = await recordPromptReaction(roomId, message.promptId, message.reaction);
+      if (!counts) {
+        send(socket, { type: "error", message: "no such prompt in this room" });
+        return;
+      }
       await broadcastAll(roomId, { type: "prompt-reaction-updated", roomId, promptId: message.promptId, counts });
       return;
     }
@@ -286,13 +280,6 @@ function clearTurnTimer(turnId: string): void {
     clearTimeout(existing);
     turnTimers.delete(turnId);
   }
-}
-
-function incrementPromptReaction(promptId: string, reaction: PromptReaction): PromptReactionCounts {
-  const counts = promptReactionCounts.get(promptId) ?? emptyReactionCounts();
-  counts[reaction] += 1;
-  promptReactionCounts.set(promptId, counts);
-  return counts;
 }
 
 async function onTurnTimeout(roomId: string, turnId: string): Promise<void> {

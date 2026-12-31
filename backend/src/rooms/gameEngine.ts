@@ -69,6 +69,12 @@ async function openTurn(
     currentPromptId: null,
     skipsRemaining: SKIPS_PER_TURN,
     secondsAllotted,
+    // Distinct from startedAt: this is when the turn became theirs to
+    // start (the moment it's opened, same instant "up now" starts
+    // showing their name), not when they actually tapped it — the gap
+    // between the two is what the end-of-game summary's "fastest to
+    // start" recognition measures.
+    createdAt: new Date(),
     startedAt: null,
     endsAt: null,
     endedAt: null,
@@ -273,7 +279,10 @@ export async function resolvePrompt(
 
   if (outcome === "correct") {
     await collections.rooms().updateOne({ roomId }, { $inc: { [`scores.${teamId}`]: 1 } });
-    await appendEvent(roomId, "prompt-correct", { turnId, promptId, teamId });
+    // playerId here is always the turn's own clue-giver (checked above),
+    // never the prompt's author — this is what the summary's per-player
+    // "acceptedPrompts" count is grouped by.
+    await appendEvent(roomId, "prompt-correct", { turnId, promptId, teamId, clueGiverPlayerId: playerId });
   } else {
     queue.push(promptId); // requeued at the back — not immediately redrawable
     await collections.turns().updateOne({ turnId }, { $inc: { skipsRemaining: -1 } });

@@ -4,13 +4,14 @@ import {
   createRoomBodySchema,
   createRoomResponseSchema,
   errorResponseSchema,
+  gameSummaryResponseSchema,
   joinCodeParamsSchema,
   roomByCodeResponseSchema,
   roomIdParamsSchema,
   skipWaitingTurnResponseSchema,
 } from "../schemas/rooms.js";
 import { requireHostAuth } from "../auth/googleAuth.js";
-import { cancelRoom, createRoom, findRoomByJoinCode } from "../rooms/roomService.js";
+import { cancelRoom, createRoom, findRoomByJoinCode, getGameSummary } from "../rooms/roomService.js";
 import { skipWaitingTurn } from "../rooms/gameEngine.js";
 import { broadcastRoomCancelled, broadcastRoomState } from "../ws/gameSocket.js";
 
@@ -143,16 +144,24 @@ export async function roomRoutes(app: FastifyInstance): Promise<void> {
     "/rooms/:roomId/results",
     {
       schema: {
-        description: "Fetch the final results/recap for a completed room.",
+        description:
+          "The end-of-game recap: MVP, both teams' point rankings, the most-laughed-at and most-disliked submitted prompts (with who wrote them), and who started their turn fastest. Meaningful any time, but only really intended once the room's status is \"completed\".",
         tags: ["rooms"],
+        params: roomIdParamsSchema,
         response: {
-          200: { type: "object" },
-          501: errorResponseSchema,
+          200: gameSummaryResponseSchema,
+          404: errorResponseSchema,
         },
       },
     },
-    async (_request, reply) => {
-      reply.code(501).send({ error: "NOT_IMPLEMENTED" });
+    async (request, reply) => {
+      const { roomId } = request.params as { roomId: string };
+      const summary = await getGameSummary(roomId);
+      if (!summary) {
+        reply.code(404).send({ error: "no such room" });
+        return;
+      }
+      reply.send(summary);
     },
   );
 }

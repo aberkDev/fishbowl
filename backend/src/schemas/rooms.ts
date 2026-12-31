@@ -80,3 +80,67 @@ export const errorResponseSchema = {
     error: { type: "string" },
   },
 } as const;
+
+const playerStandingSchema = {
+  type: "object",
+  properties: {
+    playerId: { type: "string" },
+    displayName: { type: "string" },
+    teamId: { type: "string", enum: ["team-1", "team-2"] },
+    points: { type: "number" },
+    acceptedPrompts: { type: "number" },
+    propsReceived: { type: "number" },
+  },
+} as const;
+
+const promptReactionCountsSchema = {
+  type: "object",
+  properties: {
+    "😂": { type: "number" },
+    "👍": { type: "number" },
+    "👎": { type: "number" },
+    "😍": { type: "number" },
+    "😴": { type: "number" },
+  },
+} as const;
+
+const promptHighlightSchema = {
+  type: "object",
+  properties: {
+    promptId: { type: "string" },
+    text: { type: "string" },
+    authorPlayerId: { type: "string" },
+    authorDisplayName: { type: "string" },
+    reactionCounts: promptReactionCountsSchema,
+  },
+} as const;
+
+export const gameSummaryResponseSchema = {
+  type: "object",
+  properties: {
+    roomId: { type: "string" },
+    scores: {
+      type: "object",
+      properties: { "team-1": { type: "number" }, "team-2": { type: "number" } },
+    },
+    winningTeamId: { type: ["string", "null"], enum: ["team-1", "team-2", null] },
+    mvp: { anyOf: [playerStandingSchema, { type: "null" }] },
+    standings: { type: "array", items: playerStandingSchema },
+    funniestPrompt: { anyOf: [promptHighlightSchema, { type: "null" }] },
+    mostDislikedPrompt: { anyOf: [promptHighlightSchema, { type: "null" }] },
+    fastestStart: {
+      anyOf: [
+        {
+          type: "object",
+          properties: {
+            playerId: { type: "string" },
+            displayName: { type: "string" },
+            teamId: { type: "string", enum: ["team-1", "team-2"] },
+            seconds: { type: "number" },
+          },
+        },
+        { type: "null" },
+      ],
+    },
+  },
+} as const;

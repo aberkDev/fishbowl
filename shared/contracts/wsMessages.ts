@@ -45,11 +45,11 @@ export const PROMPTS_PER_PLAYER = 3;
  * The fixed set of five reactions a player can leave on any prompt
  * that's just been accepted this round — a lightweight, anonymous,
  * uncapped tally (no one-reaction-per-player enforcement, same as
- * `give-props`) kept purely in the backend's in-memory broadcast state,
- * not persisted. Each prompt's own `playerId` (already stored durably in
- * the `prompts` collection — see roomService.ts) is what a later "best/
- * worst prompt" feature would join these counts against; nothing here
- * does that joining yet.
+ * `give-props`). Persisted on the prompt's own document (see
+ * roomService.ts's recordPromptReaction) alongside its text and
+ * `playerId`, which is exactly what the end-of-game summary's
+ * funniest/most-disliked-prompt highlights join against — see
+ * GameSummaryProjection below.
  */
 export const PROMPT_REACTIONS = ["😂", "👍", "👎", "😍", "😴"] as const;
 export type PromptReaction = (typeof PROMPT_REACTIONS)[number];
@@ -123,6 +123,70 @@ export interface RoomStateProjection {
    * stale one undo a fresher count on screen.
    */
   latestEventNumber?: number;
+}
+
+/**
+ * One player's standing in the end-of-game summary (see
+ * GameSummaryProjection below): points, and the two things they're
+ * earned from. `points = 100 * acceptedPrompts + 20 * propsReceived` —
+ * acceptedPrompts counts a prompt only for whoever was clue-giving when
+ * their team guessed it, never its author; propsReceived counts every
+ * "give-props" tap this player was ever the target of, regardless of
+ * who sent it (props are anonymous — see "give-props" above).
+ */
+export interface PlayerStanding {
+  playerId: PlayerId;
+  displayName: string;
+  teamId: TeamId;
+  points: number;
+  acceptedPrompts: number;
+  propsReceived: number;
+}
+
+/** A single submitted prompt singled out for a reaction tally extreme (most 😂, most 👎, ...) — who wrote it, alongside its full reaction breakdown. */
+export interface PromptHighlight {
+  promptId: PromptId;
+  text: string;
+  authorPlayerId: PlayerId;
+  authorDisplayName: string;
+  reactionCounts: PromptReactionCounts;
+}
+
+/** Whoever tapped "Start" on their turn soonest after it became theirs to start — the gap between a turn opening (RoundOrdinal's clue-giver being decided) and them actually starting it, not any part of the turn itself. */
+export interface FastestStart {
+  playerId: PlayerId;
+  displayName: string;
+  teamId: TeamId;
+  seconds: number;
+}
+
+/**
+ * The full end-of-game recap — GET /rooms/:roomId/results. Computed on
+ * demand from durable state (prompts' reaction tallies, the events log,
+ * turns' timing) rather than kept up to date as the game goes, since
+ * it's only ever requested once a room reaches "completed".
+ */
+export interface GameSummaryProjection {
+  roomId: RoomId;
+  scores: Scores;
+  /** Null when the two teams tied — there's no "the winning team" for the MVP rule below to apply to. */
+  winningTeamId: TeamId | null;
+  /**
+   * The highest-points player on the winning team specifically (not
+   * just the highest overall) — null only if that team somehow has no
+   * players at all. On a tie (winningTeamId null), this falls back to
+   * the highest-points player across both teams instead, since there's
+   * no winning team to restrict to.
+   */
+  mvp: PlayerStanding | null;
+  /** Every player, both teams, sorted by points descending (ties broken by joinedAt ascending — whoever was in the room longer ranks first). */
+  standings: PlayerStanding[];
+  /** The submitted prompt with the most 😂 reactions — null if no prompt ever got one. */
+  funniestPrompt: PromptHighlight | null;
+  /** The submitted prompt with the most 👎 reactions — null if no prompt ever got one. */
+  mostDislikedPrompt: PromptHighlight | null;
+  /** Null if no turn in the game ever actually got started (e.g. a room cancelled or ended with an empty prompt pool before anyone could tap Start). */
+  fastestStart: FastestStart | null;
 }
 
 // ---- Client -> Server ----

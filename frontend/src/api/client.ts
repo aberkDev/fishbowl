@@ -1,4 +1,5 @@
 import { defaultHttpBaseUrl } from "../lib/backendUrl";
+import type { GameSummaryProjection } from "../../../shared/contracts/wsMessages";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? defaultHttpBaseUrl();
 
@@ -87,4 +88,12 @@ export async function submitPrompt(roomId: string, playerId: string, text: strin
   if (response.status === 400) return { ok: false, reason: "no-such-player" };
   if (response.status === 409) return { ok: false, reason: "limit-reached" };
   return { ok: false, reason: "unknown" };
+}
+
+/** The end-of-game recap — null for a room that doesn't exist. Meaningful any time, but only really intended to be fetched once a room's status is "completed". */
+export async function fetchGameSummary(roomId: string): Promise<GameSummaryProjection | null> {
+  const response = await fetch(`${API_BASE_URL}/rooms/${encodeURIComponent(roomId)}/results`);
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`GET /rooms/:roomId/results failed: ${response.status}`);
+  return response.json();
 }

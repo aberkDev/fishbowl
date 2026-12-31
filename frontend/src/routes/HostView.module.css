@@ -315,6 +315,15 @@
   max-width: min(90vw, 560px);
 }
 
+/* The end-of-game dashboard (MVP/standings/highlights) needs real room
+   to breathe — far more than a live in-turn recap ever does — so this
+   one state gets a much wider box instead of the shared default above. */
+.turnStatusCompleted {
+  max-width: min(92vw, 900px);
+  max-height: 85vh;
+  overflow-y: auto;
+}
+
 .correctPromptsHeading {
   margin: 0 0 0.6rem;
   font-size: 1.1rem;

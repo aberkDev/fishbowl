@@ -41,6 +41,10 @@ vi.mock("../src/api/client", () => ({
   cancelRoom: vi.fn(async () => undefined),
   resolveJoinCode: vi.fn(async () => null),
   skipWaitingTurn: vi.fn(async () => undefined),
+  // The end-of-game dashboard's own fetch — null keeps it a no-op here,
+  // same as a room with nothing to recap; GameSummaryDashboard.test.tsx
+  // covers its actual rendering.
+  fetchGameSummary: vi.fn(async () => null),
 }));
 
 // connectToRoomResilient opens a real WebSocket under the hood — not

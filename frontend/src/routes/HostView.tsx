@@ -13,6 +13,7 @@ import { cancelSpeech } from "../host/fishVoices";
 import { useFishVoiceStore } from "../host/fishVoiceStore";
 import { useMuteStore } from "../host/muteStore";
 import { generateJoinQrDataUrl } from "../host/joinQrCode";
+import { GameSummaryDashboard } from "../components/GameSummaryDashboard";
 import {
   PROMPT_REACTIONS,
   PROMPTS_PER_PLAYER,
@@ -486,7 +487,7 @@ export function HostView(): JSX.Element {
               </>
             )}
             {status === "completed" && (
-              <div data-testid="game-status" className={styles.turnStatus}>
+              <div data-testid="game-status" className={`${styles.turnStatus} ${styles.turnStatusCompleted}`}>
                 <p className={styles.result}>
                   Game over —{" "}
                   {scores["team-1"] === scores["team-2"]
@@ -498,6 +499,7 @@ export function HostView(): JSX.Element {
                 <p data-testid="scoreboard">
                   Team 1: {scores["team-1"]} — Team 2: {scores["team-2"]}
                 </p>
+                {roomId && <GameSummaryDashboard roomId={roomId} />}
               </div>
             )}
             {/* Who's up, the timer, and each team's score all live

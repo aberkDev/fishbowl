@@ -8,6 +8,7 @@ import { useRoundPromptFeed, type RoundPromptEntry } from "../hooks/useRoundProm
 import { playerName, roundLabel, teamLabel } from "../lib/labels";
 import { computeTeamOrder } from "../lib/teamOrder";
 import { clearPlayerSession, loadPlayerSession, savePlayerSession } from "../state/playerSession";
+import { GameSummaryDashboard } from "../components/GameSummaryDashboard";
 import {
   PROMPT_REACTIONS,
   PROMPTS_PER_PLAYER,
@@ -622,6 +623,7 @@ export function PlayView(): JSX.Element {
             Team 1: {scores["team-1"]} — Team 2: {scores["team-2"]}
           </p>
         </div>
+        {roomId && <GameSummaryDashboard roomId={roomId} />}
         <button className={styles.leaveButton} onClick={onLeave} data-testid="leave-button">
           Leave game
         </button>
