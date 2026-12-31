@@ -23,7 +23,10 @@ const WASM_PATHS = {
   piperWasm: `${WASM_BASE}.wasm`,
 };
 
-const VOICE_IDS = ["en_US-amy-medium", "en_US-ryan-medium", "en_GB-alan-medium"] as const;
+// fishIndex 2 was "en_GB-alan-medium" — too rough per feedback; swapped for
+// a warmer-sounding voice, then to Bryce per a later request. fishIndex 0
+// was "en_US-amy-medium", swapped to hfc_female per request.
+const VOICE_IDS = ["en_US-hfc_female-medium", "en_US-ryan-medium", "en_US-bryce-medium"] as const;
 
 const allLines: ScriptLine[] = [...INTRO_SCRIPT, ...SARCASTIC_LINES];
 
