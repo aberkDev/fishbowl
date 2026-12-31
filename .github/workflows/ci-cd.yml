@@ -102,8 +102,12 @@ jobs:
           include_passed: true
           require_tests: true
 
+  # No `needs` on the test jobs: building/pushing the image doesn't
+  # actually depend on them passing, only *deploying* it does (see
+  # deploy's own `needs` below) — running this in parallel with the test
+  # jobs instead of after them overlaps its ~45s with their ~60s, rather
+  # than paying for both in sequence.
   push-image:
-    needs: [backend-test, frontend-test]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -138,7 +142,7 @@ jobs:
   # with a real DEV/QA/PROD promotion need. No Playwright/API-journey
   # suite is wired in yet either — PLACEHOLDER below until that lands.
   deploy:
-    needs: push-image
+    needs: [push-image, backend-test, frontend-test]
     runs-on: ubuntu-latest
     environment: production
     permissions:
