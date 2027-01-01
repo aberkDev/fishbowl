@@ -86,6 +86,16 @@ export function HostView(): JSX.Element {
     currentRound,
     acceptedPromptsThisRound,
   );
+  // The accepted-prompts list (below) caps its own height and scrolls
+  // once it's got enough entries to overflow it — keep it pinned to the
+  // newest (bottom-most) entry as more come in, same as a chat log,
+  // instead of leaving the host staring at the first prompts of the
+  // round while new ones land out of view underneath.
+  const correctPromptsListRef = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const list = correctPromptsListRef.current;
+    if (list) list.scrollTop = list.scrollHeight;
+  }, [roundPrompts]);
   // A behind-the-scenes connectivity check: connectToRoomResilient (see
   // ws/socket.ts) watches the socket's close/error events plus a
   // periodic readyState poll, and reconnects on its own the moment
@@ -566,7 +576,7 @@ export function HostView(): JSX.Element {
                         Nothing yet…
                       </p>
                     ) : (
-                      <ul className={styles.correctPromptsList} data-testid="correct-prompts-list">
+                      <ul className={styles.correctPromptsList} data-testid="correct-prompts-list" ref={correctPromptsListRef}>
                         {roundPrompts.map((entry) => {
                           const reacted = PROMPT_REACTIONS.filter((reaction) => entry.reactionCounts[reaction] > 0);
                           return (
